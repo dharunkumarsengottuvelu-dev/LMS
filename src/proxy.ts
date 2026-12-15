@@ -434,11 +434,12 @@ function createRedirectWithCookies(
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
-  // 0. Skip proxy entirely for static assets, public files, and Next.js internals
+  // 0. Skip proxy entirely for static assets, public files, proxied Supabase requests, and Next.js internals
   if (
     pathname === "/favicon.ico" ||
     pathname.startsWith("/favicon") ||
     pathname.startsWith("/_next") ||
+    pathname.startsWith("/supabase-api") ||
     pathname.startsWith("/icons") ||
     pathname.startsWith("/images") ||
     pathname === "/manifest.json" ||
@@ -744,6 +745,6 @@ export default proxy;
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon\\.ico|manifest\\.json|site\\.webmanifest|robots\\.txt|sitemap\\.xml|clear\\.html|icons/.*|images/.*|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|map|woff|woff2|ttf|eot)$).*)",
+    "/((?!_next/static|_next/image|supabase-api|favicon\\.ico|manifest\\.json|site\\.webmanifest|robots\\.txt|sitemap\\.xml|clear\\.html|icons/.*|images/.*|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|map|woff|woff2|ttf|eot)$).*)",
   ],
 };

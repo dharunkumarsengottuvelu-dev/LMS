@@ -113,12 +113,24 @@ function formatStudyTime(seconds: number): string {
 export class DashboardAnalyticsService {
   private static cachedAnalytics: DashboardAnalyticsPayload | null = null;
   private static cacheExpiresAt: number = 0;
+  private static inflightPromise: Promise<DashboardAnalyticsPayload> | null = null;
 
   public static async getAnalytics(): Promise<DashboardAnalyticsPayload> {
     if (this.cachedAnalytics && Date.now() < this.cacheExpiresAt) {
       return this.cachedAnalytics;
     }
 
+    if (this.inflightPromise) {
+      return this.inflightPromise;
+    }
+
+    this.inflightPromise = this.computeAnalytics().finally(() => {
+      this.inflightPromise = null;
+    });
+    return this.inflightPromise;
+  }
+
+  private static async computeAnalytics(): Promise<DashboardAnalyticsPayload> {
     const admin = createAdminClient();
 
     const now = new Date();

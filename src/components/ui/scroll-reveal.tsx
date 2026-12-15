@@ -40,6 +40,18 @@ export interface ScrollRevealProps {
   viewportMargin?: string;
 }
 
+const MOTION_TAGS: Record<string, React.ComponentType<any>> = {
+  div: motion.div,
+  section: motion.section,
+  article: motion.article,
+  header: motion.header,
+  footer: motion.footer,
+  main: motion.main,
+  span: motion.span,
+  ul: motion.ul,
+  li: motion.li,
+};
+
 export function ScrollReveal({
   children,
   className,
@@ -85,7 +97,7 @@ export function ScrollReveal({
     }
   };
 
-  const MotionComponent = motion(as as any);
+  const MotionComponent = (typeof as === "string" && MOTION_TAGS[as]) || motion.div;
 
   return (
     <MotionComponent
@@ -140,7 +152,7 @@ export function StaggerContainer({
   viewportMargin = "-40px",
   as = "div",
 }: StaggerContainerProps) {
-  const MotionComponent = motion(as as any);
+  const MotionComponent = (typeof as === "string" && MOTION_TAGS[as]) || motion.div;
 
   return (
     <MotionComponent
@@ -178,7 +190,7 @@ export interface StaggerItemProps {
 }
 
 export function StaggerItem({ children, className, as = "div" }: StaggerItemProps) {
-  const MotionComponent = motion(as as any);
+  const MotionComponent = (typeof as === "string" && MOTION_TAGS[as]) || motion.div;
 
   return (
     <MotionComponent

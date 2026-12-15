@@ -89,3 +89,37 @@ export const getAuthenticatedUser = cache(async () => {
   const supabase = await createClient();
   return await supabase.auth.getUser();
 });
+
+/**
+ * Request-scoped memoized profile role/status lookup.
+ * Eliminates duplicate profile queries across Layout and Page in the same RSC request.
+ */
+export const getAuthenticatedProfile = cache(async (userId: string, email?: string) => {
+  const supabase = await createClient();
+  const filter = `user_id.eq.${userId},id.eq.${userId}${email ? `,email.eq.${email}` : ""}`;
+  const { data: profileData } = await supabase
+    .from("profiles")
+    .select("role, status, college")
+    .or(filter)
+    .maybeSingle();
+
+  if (profileData) {
+    return profileData as { role?: string; status?: string; college?: string };
+  }
+
+  try {
+    const adminClient = await createAdminClient();
+    const { data } = await adminClient
+      .from("profiles")
+      .select("role, status, college")
+      .or(filter)
+      .maybeSingle();
+    if (data) {
+      return data as { role?: string; status?: string; college?: string };
+    }
+  } catch {
+    // Non-blocking fallback
+  }
+
+  return null;
+});

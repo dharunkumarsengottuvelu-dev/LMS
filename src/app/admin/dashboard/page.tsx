@@ -13,32 +13,7 @@ async function getDashboardStats() {
   thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
   const thirtyDaysAgoStr = thirtyDaysAgo.toISOString();
 
-  const [
-    students, trainers, courses, assessments, tests, codingProblems, recentUsers, enrollments,
-    recentStudents, recentTrainers, recentCourses, recentAssessments
-  ] = await Promise.all([
-      supabase.from("profiles").select("id", { count: "exact", head: true }).eq("role", "student").eq("status", "active"),
-      supabase.from("profiles").select("id", { count: "exact", head: true }).eq("role", "trainer").eq("status", "active"),
-      supabase.from("courses").select("id", { count: "exact", head: true }).eq("status", "published"),
-      supabase.from("assessments").select("id", { count: "exact", head: true }).eq("status", "active"),
-      supabase.from("tests").select("id", { count: "exact", head: true }).neq("status", "cancelled"),
-      supabase.from("coding_problems").select("id", { count: "exact", head: true }),
-      supabase.from("profiles").select("id, first_name, last_name, role, avatar_url, created_at").order("created_at", { ascending: false }).limit(8),
-      supabase.from("enrollments").select("id", { count: "exact", head: true }).eq("status", "active"),
-      supabase.from("profiles").select("id", { count: "exact", head: true }).eq("role", "student").eq("status", "active").gte("created_at", thirtyDaysAgoStr),
-      supabase.from("profiles").select("id", { count: "exact", head: true }).eq("role", "trainer").eq("status", "active").gte("created_at", thirtyDaysAgoStr),
-      supabase.from("courses").select("id", { count: "exact", head: true }).eq("status", "published").gte("created_at", thirtyDaysAgoStr),
-      supabase.from("assessments").select("id", { count: "exact", head: true }).eq("status", "active").gte("created_at", thirtyDaysAgoStr),
-    ]);
-
-  const calculateChange = (total: number, recent: number) => {
-    if (total === 0) return 0;
-    const previous = total - recent;
-    if (previous === 0) return 100;
-    return Math.round((recent / previous) * 100);
-  };
-
-  // Enrollment trend (last 7 days from a single query) & activities
+  // Enrollment trend (last 7 days) date window computed upfront so all queries run in a single Promise.all
   const dayRanges = Array.from({ length: 7 }, (_, idx) => {
     const i = 6 - idx;
     const date = new Date();
@@ -55,7 +30,23 @@ async function getDashboardStats() {
   const rangeStart = dayRanges[0]?.start ?? "";
   const rangeEnd = dayRanges[6]?.end ?? "";
 
-  const [enrollmentsInRangeRes, activitiesRes, liveAnalytics] = await Promise.all([
+  const [
+    students, trainers, courses, assessments, tests, codingProblems, recentUsers, enrollments,
+    recentStudents, recentTrainers, recentCourses, recentAssessments,
+    enrollmentsInRangeRes, activitiesRes, liveAnalytics,
+  ] = await Promise.all([
+    supabase.from("profiles").select("id", { count: "exact", head: true }).eq("role", "student").eq("status", "active"),
+    supabase.from("profiles").select("id", { count: "exact", head: true }).eq("role", "trainer").eq("status", "active"),
+    supabase.from("courses").select("id", { count: "exact", head: true }).eq("status", "published"),
+    supabase.from("assessments").select("id", { count: "exact", head: true }).eq("status", "active"),
+    supabase.from("tests").select("id", { count: "exact", head: true }).neq("status", "cancelled"),
+    supabase.from("coding_problems").select("id", { count: "exact", head: true }),
+    supabase.from("profiles").select("id, first_name, last_name, role, avatar_url, created_at").order("created_at", { ascending: false }).limit(8),
+    supabase.from("enrollments").select("id", { count: "exact", head: true }).eq("status", "active"),
+    supabase.from("profiles").select("id", { count: "exact", head: true }).eq("role", "student").eq("status", "active").gte("created_at", thirtyDaysAgoStr),
+    supabase.from("profiles").select("id", { count: "exact", head: true }).eq("role", "trainer").eq("status", "active").gte("created_at", thirtyDaysAgoStr),
+    supabase.from("courses").select("id", { count: "exact", head: true }).eq("status", "published").gte("created_at", thirtyDaysAgoStr),
+    supabase.from("assessments").select("id", { count: "exact", head: true }).eq("status", "active").gte("created_at", thirtyDaysAgoStr),
     supabase
       .from("enrollments")
       .select("enrolled_at")
@@ -68,6 +59,13 @@ async function getDashboardStats() {
       .limit(10),
     DashboardAnalyticsService.getAnalytics(),
   ]);
+
+  const calculateChange = (total: number, recent: number) => {
+    if (total === 0) return 0;
+    const previous = total - recent;
+    if (previous === 0) return 100;
+    return Math.round((recent / previous) * 100);
+  };
 
   const rawEnrollments = enrollmentsInRangeRes.data || [];
   const trendData = dayRanges.map((d) => {

@@ -22,8 +22,16 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const scopeParam = searchParams.get("scope") || searchParams.get("context") || "codelab";
 
-    // 1. Fetch practice tracks to identify practice problem associations
-    const { data: dbTracks } = await supabase.from("practice_tracks").select("sub_modules, tags");
+    // Concurrently fetch practice tracks and coding problems
+    const [{ data: dbTracks }, { data: rawProblems, error: pError }] = await Promise.all([
+      supabase.from("practice_tracks").select("sub_modules, tags"),
+      supabase
+        .from("coding_problems")
+        .select("*")
+        .range(0, 9999)
+        .order("created_at", { ascending: true }),
+    ]);
+
     const practiceProblemIds = new Set<string>();
     (dbTracks || []).forEach((t: any) => {
       let subModules = t.sub_modules || [];
@@ -41,13 +49,6 @@ export async function GET(request: NextRequest) {
         });
       });
     });
-
-    // 2. Fetch problems from coding_problems table in chronological order (1st added is #1, followed by #2, #3, ...)
-    const { data: rawProblems, error: pError } = await supabase
-      .from("coding_problems")
-      .select("*")
-      .range(0, 9999)
-      .order("created_at", { ascending: true });
 
     if (pError) {
       console.error("Error fetching coding_problems from Supabase:", pError);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useAuth } from "@/components/providers/auth-provider";
 
 export interface ActiveTimeTrackerState {
@@ -43,8 +43,13 @@ export function useActiveTimeTracker() {
   const tabChannelRef = useRef<BroadcastChannel | null>(null);
   const isPrimaryTabRef = useRef<boolean>(true);
   const pendingIncrementRef = useRef<number>(0);
+  const isIdleRef = useRef<boolean>(false);
 
   const isAuthenticated = !loading && !!user && !!session;
+
+  useEffect(() => {
+    isIdleRef.current = isIdle;
+  }, [isIdle]);
 
   // Initialize unique session ID and fetch initial data ONLY for authenticated users
   useEffect(() => {
@@ -127,7 +132,7 @@ export function useActiveTimeTracker() {
       const payload = {
         sessionId: sessionIdRef.current,
         incrementSeconds: increment,
-        isIdle: isIdle || !isPrimaryTabRef.current,
+        isIdle: isIdleRef.current || !isPrimaryTabRef.current,
         isHidden: document.hidden || !document.hasFocus(),
         isClosing,
         deviceInfo: navigator.userAgent?.slice(0, 100) || "Desktop",
@@ -171,7 +176,7 @@ export function useActiveTimeTracker() {
         })
         .catch(() => {});
     },
-    [isIdle, isAuthenticated]
+    [isAuthenticated]
   );
 
   const lastThrottleCheckRef = useRef<number>(0);
@@ -182,7 +187,8 @@ export function useActiveTimeTracker() {
     const now = Date.now();
     lastActivityTimeRef.current = now;
 
-    if (isIdle) {
+    if (isIdleRef.current) {
+      isIdleRef.current = false;
       setIsIdle(false);
     }
 
@@ -205,9 +211,10 @@ export function useActiveTimeTracker() {
       clearTimeout(idleTimerRef.current);
     }
     idleTimerRef.current = setTimeout(() => {
+      isIdleRef.current = true;
       setIsIdle(true);
     }, IDLE_TIMEOUT_MS);
-  }, [isIdle, isAuthenticated]);
+  }, [isAuthenticated]);
 
   // Tab visibility and focus listeners (only active when authenticated)
   useEffect(() => {
@@ -328,13 +335,16 @@ export function useActiveTimeTracker() {
     };
   }, [sendHeartbeat, isAuthenticated]);
 
-  return {
-    totalActiveSeconds,
-    todayActiveSeconds,
-    sessionActiveSeconds,
-    isTracking,
-    isIdle,
-    isHidden,
-    formattedTime: formatSecondsToLMS(totalActiveSeconds),
-  };
+  return useMemo(
+    () => ({
+      totalActiveSeconds,
+      todayActiveSeconds,
+      sessionActiveSeconds,
+      isTracking,
+      isIdle,
+      isHidden,
+      formattedTime: formatSecondsToLMS(totalActiveSeconds),
+    }),
+    [totalActiveSeconds, todayActiveSeconds, sessionActiveSeconds, isTracking, isIdle, isHidden]
+  );
 }

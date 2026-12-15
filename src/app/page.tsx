@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import {
   ArrowRight,
   CheckCircle2,
@@ -156,10 +157,10 @@ function WhySensiLearnCircular3DCarousel() {
     return () => window.removeEventListener("resize", updateSpacing);
   }, []);
 
-  // Continuous auto-movement every 3.0 seconds (resumes reliably, never stuck)
+  // Continuous auto-movement every 3.0 seconds (pauses when tab is hidden)
   useEffect(() => {
     const timer = setInterval(() => {
-      if (!isDraggingRef.current) {
+      if (!isDraggingRef.current && typeof document !== "undefined" && !document.hidden) {
         setActiveIndex((prev) => (prev + 1) % total);
       }
     }, 3000);
@@ -1262,11 +1263,14 @@ export default function LandingPage() {
               >
                 {/* Full Clean Top Image (Zero Overlaid Badges) */}
                 <div className="relative h-48 w-full overflow-hidden bg-slate-100 border-b border-slate-100 pointer-events-none">
-                  <img
+                  <Image
                     src={item.image}
                     alt={item.title}
-                    className="w-full h-full object-cover group-hover/card:scale-108 transition-transform duration-700 ease-out"
+                    fill
+                    sizes="(max-width: 640px) 300px, 320px"
+                    quality={75}
                     loading="lazy"
+                    className="object-cover group-hover/card:scale-108 transition-transform duration-700 ease-out"
                     draggable={false}
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/25 via-transparent to-white/10 opacity-0 group-hover/card:opacity-100 transition-opacity duration-500" />
@@ -1390,9 +1394,15 @@ export default function LandingPage() {
           ────────────────────────────────────────────────────────── */}
       <section className="relative py-28 sm:py-36 px-4 sm:px-6 lg:px-8 text-white overflow-hidden">
         {/* Real-time High-Resolution Architectural Corporate Background Image */}
-        <div
-          className="absolute inset-0 bg-cover bg-center bg-no-repeat scale-105 transition-transform duration-1000 ease-out"
-          style={{ backgroundImage: "url('/images/cta-bg.jpg')" }}
+        <Image
+          src="/images/cta-bg.jpg"
+          alt=""
+          fill
+          sizes="100vw"
+          quality={70}
+          loading="lazy"
+          aria-hidden="true"
+          className="object-cover object-center scale-105 transition-transform duration-1000 ease-out"
         />
 
         {/* Multi-layered Cinematic Dark Gradient & Ambient Blue Spotlight Overlays */}

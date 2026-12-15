@@ -9,18 +9,31 @@ export async function GET() {
     if (auth.errorResponse) return auth.errorResponse;
     const adminClient = auth.adminClient || createAdminClient();
 
-    // 1. Fetch batches
-    const { data: batchesData, error: batchesError } = await adminClient
-      .from("batches")
-      .select("*")
-      .order("created_at", { ascending: false });
+    // Concurrently fetch batches, batch_members, student profiles, and trainers
+    const [
+      { data: batchesData, error: batchesError },
+      { data: batchMembersData, error: membersError },
+      { data: profilesData },
+      { data: trainersData },
+    ] = await Promise.all([
+      adminClient
+        .from("batches")
+        .select("*")
+        .order("created_at", { ascending: false }),
+      adminClient
+        .from("batch_members")
+        .select("batch_id, user_id"),
+      adminClient
+        .from("profiles")
+        .select("id, user_id, batch_id")
+        .eq("role", "student"),
+      adminClient
+        .from("profiles")
+        .select("id, first_name, last_name, email")
+        .eq("role", "trainer"),
+    ]);
 
     if (batchesError) throw batchesError;
-
-    // 2. Fetch batch_members mappings
-    const { data: batchMembersData, error: membersError } = await adminClient
-      .from("batch_members")
-      .select("batch_id, user_id");
 
     if (membersError) {
       console.warn("Notice: Error fetching batch_members:", membersError.message);
@@ -35,12 +48,6 @@ export async function GET() {
       batchStudentsMap.set(bm.batch_id, list);
     });
 
-    // 3. Also check legacy profiles.batch_id
-    const { data: profilesData } = await adminClient
-      .from("profiles")
-      .select("id, user_id, batch_id, batch_name, first_name, last_name, email, role")
-      .eq("role", "student");
-
     (profilesData || []).forEach((p: any) => {
       if (p.batch_id) {
         const list = batchStudentsMap.get(p.batch_id) || [];
@@ -51,12 +58,6 @@ export async function GET() {
         batchStudentsMap.set(p.batch_id, list);
       }
     });
-
-    // 4. Fetch trainers for mapping trainer names
-    const { data: trainersData } = await adminClient
-      .from("profiles")
-      .select("id, first_name, last_name, email")
-      .eq("role", "trainer");
 
     const trainerMap = new Map<string, string>();
     (trainersData || []).forEach((t: any) => {

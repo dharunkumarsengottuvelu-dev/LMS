@@ -43,7 +43,11 @@ const ArrowUp = NoIcon;
 const ArrowDown = NoIcon;
 const FileSpreadsheet = NoIcon;
 const Boxes = NoIcon;
-import { BulkUploadCard } from "@/components/admin/bulk-upload";
+import dynamic from "next/dynamic";
+const BulkUploadCard = dynamic(
+  () => import("@/components/admin/bulk-upload").then((m) => m.BulkUploadCard),
+  { ssr: false }
+);
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,8 +56,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { CodingProblemCreator } from "@/components/admin/coding-problem-creator";
-import { QuizMcqCreator } from "@/components/admin/quiz-mcq-creator";
+const CodingProblemCreator = dynamic(
+  () => import("@/components/admin/coding-problem-creator").then((m) => m.CodingProblemCreator),
+  { ssr: false }
+);
+const QuizMcqCreator = dynamic(
+  () => import("@/components/admin/quiz-mcq-creator").then((m) => m.QuizMcqCreator),
+  { ssr: false }
+);
 import { useLMSStore } from "@/lib/store/lms-store";
 import { PageHeader } from "@/components/layouts/page-header";
 import { VisibilitySelector } from "@/components/admin/visibility-selector";

@@ -16,6 +16,8 @@ const nextConfig: NextConfig = {
 
   // Image domains for Supabase storage and external providers
   images: {
+    formats: ["image/avif", "image/webp"],
+    minimumCacheTTL: 86400,
     remotePatterns: [
       {
         protocol: "https",
@@ -39,6 +41,10 @@ const nextConfig: NextConfig = {
 
   // Route rewrites for backward compatibility and canonical auth routing
   async rewrites() {
+    const supabaseTarget = (
+      process.env.NEXT_PUBLIC_SUPABASE_URL || "https://vdpokcnbslgzyufybxey.supabase.co"
+    ).replace(/\/+$/, "");
+
     return [
       {
         source: "/auth/forgot-password",
@@ -61,8 +67,8 @@ const nextConfig: NextConfig = {
         destination: "/api/auth/callback",
       },
       {
-        source: '/supabase-api/:path*',
-        destination: 'https://vdpokcnbslgzyufybxey.supabase.co/:path*',
+        source: "/supabase-api/:path*",
+        destination: `${supabaseTarget}/:path*`,
       },
     ];
   },
@@ -129,6 +135,15 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      {
+        source: "/monaco-editor/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=604800, stale-while-revalidate=2592000",
+          },
+        ],
+      },
     ];
   },
 
@@ -140,12 +155,21 @@ const nextConfig: NextConfig = {
       "lucide-react",
       "recharts",
       "framer-motion",
-      "@radix-ui/react-dialog",
-      "@radix-ui/react-select",
+      "@radix-ui/react-accordion",
+      "@radix-ui/react-alert-dialog",
       "@radix-ui/react-avatar",
-      "@radix-ui/react-slot",
-      "@radix-ui/react-tooltip",
+      "@radix-ui/react-checkbox",
+      "@radix-ui/react-dialog",
       "@radix-ui/react-dropdown-menu",
+      "@radix-ui/react-label",
+      "@radix-ui/react-popover",
+      "@radix-ui/react-progress",
+      "@radix-ui/react-scroll-area",
+      "@radix-ui/react-select",
+      "@radix-ui/react-slot",
+      "@radix-ui/react-switch",
+      "@radix-ui/react-tabs",
+      "@radix-ui/react-tooltip",
       "date-fns",
     ],
   },

@@ -18,14 +18,13 @@ export async function GET(request: NextRequest) {
 
     const adminClient = createAdminClient();
 
-    // 1. Resolve student batch context
-    const batchContext = await getStudentBatchAccess(adminClient, user);
-
-    // 2. Concurrently fetch scheduled/active assessments and practice tracks for module isolation
+    // 1 & 2. Concurrently resolve student batch context, assessments, and practice tracks
     const [
+      batchContext,
       { data: assessmentsData, error },
       { data: practiceTracksData },
     ] = await Promise.all([
+      getStudentBatchAccess(adminClient, user),
       adminClient
         .from("assessments")
         .select("*")
@@ -41,7 +40,7 @@ export async function GET(request: NextRequest) {
 
     const practiceIdSet = extractPracticeIds(practiceTracksData || []);
 
-    // 3. Fetch student attempts from all submission & attempt tables
+    // 3. Concurrently fetch student attempts from all submission & attempt tables
     const studentIds = Array.from(new Set([
       batchContext.profileId,
       batchContext.studentUserId,
@@ -53,15 +52,26 @@ export async function GET(request: NextRequest) {
     if (studentIds.length > 0) {
       const orFilter = studentIds.map(id => `student_id.eq.${id},user_id.eq.${id}`).join(",");
 
-      // 1. Check assessment_attempts table
-      try {
-        const { data: attData } = await adminClient
+      const [attRes, subRes, testAttRes] = await Promise.allSettled([
+        adminClient
           .from("assessment_attempts")
           .select("*")
           .or(orFilter)
-          .order("submitted_at", { ascending: false });
+          .order("submitted_at", { ascending: false }),
+        adminClient
+          .from("assessment_submissions")
+          .select("*")
+          .or(orFilter)
+          .order("submitted_at", { ascending: false }),
+        adminClient
+          .from("test_attempts")
+          .select("*")
+          .or(orFilter)
+          .order("submitted_at", { ascending: false }),
+      ]);
 
-        (attData || []).forEach((att: any) => {
+      if (attRes.status === "fulfilled" && !attRes.value.error) {
+        (attRes.value.data || []).forEach((att: any) => {
           const testKey = att.assessment_id || att.test_id;
           if (testKey && !attemptsMap.has(testKey)) {
             attemptsMap.set(testKey, {
@@ -73,19 +83,12 @@ export async function GET(request: NextRequest) {
             });
           }
         });
-      } catch (e) {
-        console.warn("Could not query assessment_attempts:", e);
+      } else if (attRes.status === "rejected" || attRes.value?.error) {
+        console.warn("Could not query assessment_attempts:", attRes.status === "rejected" ? attRes.reason : attRes.value.error);
       }
 
-      // 2. Check assessment_submissions table
-      try {
-        const { data: subData } = await adminClient
-          .from("assessment_submissions")
-          .select("*")
-          .or(orFilter)
-          .order("submitted_at", { ascending: false });
-
-        (subData || []).forEach((sub: any) => {
+      if (subRes.status === "fulfilled" && !subRes.value.error) {
+        (subRes.value.data || []).forEach((sub: any) => {
           const testKey = sub.assessment_id || sub.test_id;
           if (testKey && !attemptsMap.has(testKey)) {
             attemptsMap.set(testKey, {
@@ -97,19 +100,12 @@ export async function GET(request: NextRequest) {
             });
           }
         });
-      } catch (e) {
-        console.warn("Could not query assessment_submissions:", e);
+      } else if (subRes.status === "rejected" || subRes.value?.error) {
+        console.warn("Could not query assessment_submissions:", subRes.status === "rejected" ? subRes.reason : subRes.value.error);
       }
 
-      // 3. Check test_attempts table
-      try {
-        const { data: testAttData } = await adminClient
-          .from("test_attempts")
-          .select("*")
-          .or(orFilter)
-          .order("submitted_at", { ascending: false });
-
-        (testAttData || []).forEach((att: any) => {
+      if (testAttRes.status === "fulfilled" && !testAttRes.value.error) {
+        (testAttRes.value.data || []).forEach((att: any) => {
           const testKey = att.test_id || att.assessment_id;
           if (testKey && !attemptsMap.has(testKey)) {
             attemptsMap.set(testKey, {
@@ -121,8 +117,8 @@ export async function GET(request: NextRequest) {
             });
           }
         });
-      } catch (e) {
-        console.warn("Could not query test_attempts:", e);
+      } else if (testAttRes.status === "rejected" || testAttRes.value?.error) {
+        console.warn("Could not query test_attempts:", testAttRes.status === "rejected" ? testAttRes.reason : testAttRes.value.error);
       }
     }
 

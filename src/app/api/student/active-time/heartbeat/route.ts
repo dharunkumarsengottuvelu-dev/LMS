@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ActiveTimeService } from "@/services/active-time.service";
-import { getStudentBatchAccess } from "@/lib/auth/batch-access";
 
 export async function POST(request: NextRequest) {
   try {
@@ -30,8 +29,12 @@ export async function POST(request: NextRequest) {
     }
 
     const adminClient = createAdminClient();
-    const batchContext = await getStudentBatchAccess(adminClient, user);
-    const studentId = batchContext.profileId || user.id;
+    const { data: profile } = await adminClient
+      .from("profiles")
+      .select("id")
+      .or(`user_id.eq.${user.id},id.eq.${user.id}`)
+      .maybeSingle();
+    const studentId = profile?.id || user.id;
 
     const {
       sessionId,

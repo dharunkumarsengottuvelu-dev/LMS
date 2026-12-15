@@ -172,7 +172,22 @@ export default function StudentCoursesPage() {
       </Tabs>
 
       {/* Course Cards Grid or Clean Empty State */}
-      {filteredCourses.length === 0 ? (
+      {isLoading ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4.5">
+          {[1, 2, 3, 4].map((i) => (
+            <Card key={i} className="bg-white dark:bg-[#18181B] border border-slate-200/80 dark:border-zinc-800 rounded-2xl p-4.5 space-y-3 animate-pulse">
+              <div className="flex justify-between">
+                <div className="h-4 w-20 bg-slate-200 dark:bg-zinc-800 rounded-full" />
+                <div className="h-4 w-16 bg-slate-200 dark:bg-zinc-800 rounded-full" />
+              </div>
+              <div className="h-5 w-3/4 bg-slate-200 dark:bg-zinc-800 rounded" />
+              <div className="h-3 w-1/2 bg-slate-100 dark:bg-zinc-800/60 rounded" />
+              <div className="h-2 w-full bg-slate-200 dark:bg-zinc-800 rounded-full mt-4" />
+              <div className="h-9 w-full bg-slate-200 dark:bg-zinc-800 rounded-xl mt-2" />
+            </Card>
+          ))}
+        </div>
+      ) : filteredCourses.length === 0 ? (
         <Card className="bg-white dark:bg-[#18181B] border border-slate-200/80 dark:border-zinc-800 p-10 sm:p-14 text-center rounded-2xl shadow-xs">
           <div className="max-w-md mx-auto space-y-3">
             <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">

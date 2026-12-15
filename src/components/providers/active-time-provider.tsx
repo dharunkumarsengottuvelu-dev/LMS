@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, ReactNode } from "react";
+import React, { createContext, useContext, useMemo, ReactNode } from "react";
 import { useActiveTimeTracker, ActiveTimeTrackerState } from "@/hooks/use-active-time-tracker";
 
 const ActiveTimeContext = createContext<ActiveTimeTrackerState>({
@@ -15,9 +15,10 @@ const ActiveTimeContext = createContext<ActiveTimeTrackerState>({
 
 export function ActiveTimeProvider({ children }: { children: ReactNode }) {
   const activeTimeState = useActiveTimeTracker();
+  const value = useMemo(() => activeTimeState, [activeTimeState]);
 
   return (
-    <ActiveTimeContext.Provider value={activeTimeState}>
+    <ActiveTimeContext.Provider value={value}>
       {children}
     </ActiveTimeContext.Provider>
   );

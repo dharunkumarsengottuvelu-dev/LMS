@@ -21,25 +21,35 @@ export async function getStudentBatchAccess(
 ): Promise<StudentBatchContext> {
   const studentUserId = user.id;
 
-  // 1. Get student profile
-  const { data: profile } = await adminClient
-    .from("profiles")
-    .select("id, user_id, email, first_name, last_name, role, status, batch_id, batch, batch_name")
-    .or(`user_id.eq.${studentUserId},id.eq.${studentUserId}${user.email ? `,email.eq.${user.email}` : ""}`)
-    .maybeSingle() as any;
+  // 1 & 2. Concurrently fetch student profile and initial batch memberships by user.id
+  const [{ data: profile }, { data: initialMembers }] = await Promise.all([
+    adminClient
+      .from("profiles")
+      .select("id, user_id, email, first_name, last_name, role, status, batch_id, batch, batch_name")
+      .or(`user_id.eq.${studentUserId},id.eq.${studentUserId}${user.email ? `,email.eq.${user.email}` : ""}`)
+      .maybeSingle() as any,
+    adminClient
+      .from("batch_members")
+      .select("batch_id")
+      .eq("user_id", studentUserId) as any,
+  ]);
 
   const profileId = profile?.id || studentUserId;
   const studentEmail = user.email || profile?.email || "";
   const studentFullName = `${profile?.first_name || ""} ${profile?.last_name || ""}`.trim();
 
-  // 2. Query all batch memberships
-  const { data: batchMembers } = await adminClient
-    .from("batch_members")
-    .select("batch_id")
-    .or(`user_id.eq.${profileId},user_id.eq.${studentUserId}`) as any;
+  // Only query batch_members for profileId if it differs from studentUserId
+  let profileMembers: any[] = [];
+  if (profileId && profileId !== studentUserId) {
+    const { data: extraMembers } = (await adminClient
+      .from("batch_members")
+      .select("batch_id")
+      .eq("user_id", profileId)) as any;
+    profileMembers = extraMembers || [];
+  }
 
   const batchIdsSet = new Set<string>();
-  (batchMembers || []).forEach((bm: any) => {
+  [...(initialMembers || []), ...profileMembers].forEach((bm: any) => {
     if (bm.batch_id) batchIdsSet.add(String(bm.batch_id));
   });
 

@@ -10,8 +10,15 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Progress } from "@/components/ui/progress";
 import { useToast, toast as directToast } from "@/hooks/use-toast";
+import dynamic from "next/dynamic";
 import { getErrorMessage } from "@/lib/utils";
-import { CustomVideoPlayer } from "@/components/video/custom-video-player";
+const CustomVideoPlayer = dynamic(
+  () => import("@/components/video/custom-video-player").then((m) => m.CustomVideoPlayer),
+  {
+    ssr: false,
+    loading: () => <div className="w-full aspect-video rounded-xl bg-slate-900/90 animate-pulse" />,
+  }
+);
 import { 
   computeCourseProgress,
   markLessonCompleted,

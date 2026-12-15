@@ -8,8 +8,8 @@ export async function GET(request: NextRequest) {
     if (auth.errorResponse) return auth.errorResponse;
     const adminClient = auth.adminClient!;
 
-    // 1 & 2. Concurrently fetch profiles and auth users to eliminate waterfall
-    const [profRes, authDataRes] = await Promise.all([
+    // Concurrently fetch profiles, auth users, batches, and batch_members to eliminate waterfall
+    const [profRes, authDataRes, batchesRes, batchMembersRes] = await Promise.all([
       adminClient
         .from("profiles")
         .select("id, user_id, email, first_name, last_name, role, status, avatar_url, batch_id, batch, batch_name, created_at, updated_at")
@@ -18,15 +18,24 @@ export async function GET(request: NextRequest) {
         console.warn("Could not list auth users:", e);
         return { data: { users: [] } };
       }),
+      adminClient
+        .from("batches")
+        .select("id, name, batch_name, code"),
+      adminClient
+        .from("batch_members")
+        .select("batch_id, user_id"),
     ]);
 
     const profiles = profRes.data || [];
     const authUsers = (authDataRes as any)?.data?.users || [];
+    const batchesData = batchesRes.data || [];
+    const batchMembersData = batchMembersRes.data || [];
 
     const profileUserIdSet = new Set((profiles || []).map((p: any) => p.user_id));
     const mergedUsers: any[] = [...(profiles || [])];
+    const missingProfiles: any[] = [];
 
-    // 3. Auto-sync any auth user missing from profiles
+    // Collect any auth users missing from profiles and batch-upsert in one roundtrip
     for (const au of authUsers) {
       if (!profileUserIdSet.has(au.id)) {
         const meta = au.user_metadata || {};
@@ -46,8 +55,7 @@ export async function GET(request: NextRequest) {
             ? "trainer"
             : metaRole || "student";
 
-        // Insert into profiles
-        const newProfile = {
+        missingProfiles.push({
           user_id: au.id,
           first_name: firstName,
           last_name: lastName,
@@ -56,39 +64,31 @@ export async function GET(request: NextRequest) {
           status: "active",
           created_at: au.created_at || new Date().toISOString(),
           updated_at: au.updated_at || new Date().toISOString(),
-        };
-
-        const { data: inserted } = await adminClient
-          .from("profiles")
-          .insert(newProfile)
-          .select("*")
-          .maybeSingle();
-
-        if (inserted) {
-          mergedUsers.push(inserted);
-        } else {
-          mergedUsers.push({ ...newProfile, id: au.id });
-        }
+        });
       }
     }
 
-    // 3.5. Fetch batches and batch_members to accurately resolve student batch names
-    const { data: batchesData } = await adminClient
-      .from("batches")
-      .select("id, name, batch_name, code");
+    if (missingProfiles.length > 0) {
+      const { data: insertedProfiles } = await adminClient
+        .from("profiles")
+        .upsert(missingProfiles, { onConflict: "user_id", ignoreDuplicates: true })
+        .select("id, user_id, email, first_name, last_name, role, status, avatar_url, batch_id, batch, batch_name, created_at, updated_at");
+
+      if (Array.isArray(insertedProfiles) && insertedProfiles.length > 0) {
+        mergedUsers.push(...insertedProfiles);
+      } else {
+        missingProfiles.forEach((p) => mergedUsers.push({ ...p, id: p.user_id }));
+      }
+    }
 
     const batchNameMap = new Map<string, string>();
-    (batchesData || []).forEach((b: any) => {
+    batchesData.forEach((b: any) => {
       const bName = b.name || b.batch_name || b.code || `Batch #${b.id}`;
       batchNameMap.set(String(b.id), bName);
     });
 
-    const { data: batchMembersData } = await adminClient
-      .from("batch_members")
-      .select("batch_id, user_id");
-
     const userAssignedBatchesMap = new Map<string, string[]>();
-    (batchMembersData || []).forEach((bm: any) => {
+    batchMembersData.forEach((bm: any) => {
       if (!bm.user_id || !bm.batch_id) return;
       const bName = batchNameMap.get(String(bm.batch_id)) || String(bm.batch_id);
       const existing = userAssignedBatchesMap.get(bm.user_id) || [];

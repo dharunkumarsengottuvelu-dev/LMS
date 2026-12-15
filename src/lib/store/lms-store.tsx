@@ -1,12 +1,9 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
-import { CourseService } from "@/services/course.service";
-import { AssessmentService, PracticeTrackItem } from "@/services/assessment.service";
-import { BatchService } from "@/services/batch.service";
-import { StudentService } from "@/services/student.service";
-import { AssignmentService, type StudentSubmissionItem } from "@/services/assignment.service";
-import { ModuleService, type ManagedModuleItem } from "@/services/module.service";
+import React, { createContext, useContext, useState, useCallback, useMemo } from "react";
+import type { PracticeTrackItem } from "@/services/assessment.service";
+import type { StudentSubmissionItem } from "@/services/assignment.service";
+import type { ManagedModuleItem } from "@/services/module.service";
 export type { StudentSubmissionItem, ManagedModuleItem };
 import type { Course } from "@/types/course";
 import type { Assessment, AssessmentAttempt } from "@/types/assessment";
@@ -105,6 +102,22 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     setIsLoading(true);
     try {
       const [
+        { CourseService },
+        { AssessmentService },
+        { BatchService },
+        { StudentService },
+        { AssignmentService },
+        { ModuleService },
+      ] = await Promise.all([
+        import("@/services/course.service"),
+        import("@/services/assessment.service"),
+        import("@/services/batch.service"),
+        import("@/services/student.service"),
+        import("@/services/assignment.service"),
+        import("@/services/module.service"),
+      ]);
+
+      const [
         fetchedCourses,
         fetchedAssessments,
         fetchedTracks,
@@ -141,9 +154,10 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   // Courses Actions (Database Backed)
-  const addCourse = async (newCourse: Course) => {
+  const addCourse = useCallback(async (newCourse: Course) => {
     setCourses((prev) => [newCourse, ...prev.filter((c) => c.id !== newCourse.id)]);
     try {
+      const { CourseService } = await import("@/services/course.service");
       await CourseService.createCourse({
         title: newCourse.title,
         description: newCourse.description,
@@ -155,26 +169,28 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     } catch (e) {
       console.error("Error creating course:", e);
     }
-  };
+  }, [refreshData]);
 
-  const updateCoursesList = (newCourses: Course[]) => {
+  const updateCoursesList = useCallback((newCourses: Course[]) => {
     setCourses(newCourses);
-  };
+  }, []);
 
-  const deleteCourse = async (id: string) => {
+  const deleteCourse = useCallback(async (id: string) => {
     setCourses((prev) => prev.filter((c) => c.id !== id));
     try {
+      const { CourseService } = await import("@/services/course.service");
       await CourseService.deleteCourse(id);
       await refreshData();
     } catch (e) {
       console.error("Error deleting course:", e);
     }
-  };
+  }, [refreshData]);
 
   // Assessments Actions (Database Backed)
-  const addAssessment = async (newAssessment: Assessment) => {
+  const addAssessment = useCallback(async (newAssessment: Assessment) => {
     setAssessments((prev) => [newAssessment, ...prev.filter((a) => a.id !== newAssessment.id)]);
     try {
+      const { AssessmentService } = await import("@/services/assessment.service");
       await AssessmentService.createAssessment({
         title: newAssessment.title,
         description: newAssessment.description || "",
@@ -186,13 +202,13 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     } catch (e) {
       console.error("Error creating assessment:", e);
     }
-  };
+  }, [refreshData]);
 
-  const updateAssessmentsList = (newList: Assessment[]) => {
+  const updateAssessmentsList = useCallback((newList: Assessment[]) => {
     setAssessments(newList);
-  };
+  }, []);
 
-  const deleteAssessment = async (id: string) => {
+  const deleteAssessment = useCallback(async (id: string) => {
     setAssessments((prev) => prev.filter((a) => a.id !== id));
     try {
       await fetch(`/api/admin/tests?id=${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -200,32 +216,34 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     } catch (e) {
       console.error("Error deleting assessment:", e);
     }
-  };
+  }, [refreshData]);
 
   // Practice Tracks Actions (Database Backed)
-  const addPracticeTrack = async (track: PracticeTrackItem) => {
+  const addPracticeTrack = useCallback(async (track: PracticeTrackItem) => {
     setPracticeTracks((prev) => [track, ...prev.filter((t) => t.id !== track.id)]);
     try {
+      const { AssessmentService } = await import("@/services/assessment.service");
       await AssessmentService.upsertPracticeTrack(track);
       await refreshData();
     } catch (e) {
       console.error("Error adding practice track:", e);
     }
-  };
+  }, [refreshData]);
 
-  const updatePracticeTracks = async (newTracks: PracticeTrackItem[]) => {
+  const updatePracticeTracks = useCallback(async (newTracks: PracticeTrackItem[]) => {
     setPracticeTracks(newTracks);
     if (newTracks.length > 0 && newTracks[0]) {
       try {
+        const { AssessmentService } = await import("@/services/assessment.service");
         await AssessmentService.upsertPracticeTrack(newTracks[0]);
         await refreshData();
       } catch (e) {
         console.error("Error updating practice track:", e);
       }
     }
-  };
+  }, [refreshData]);
 
-  const deletePracticeTrack = async (id: string) => {
+  const deletePracticeTrack = useCallback(async (id: string) => {
     setPracticeTracks((prev) => prev.filter((t) => t.id !== id));
     try {
       await fetch(`/api/admin/practices?id=${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -233,41 +251,45 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     } catch (e) {
       console.error("Error deleting practice track:", e);
     }
-  };
+  }, [refreshData]);
 
   // Assignments Actions (Database Backed)
-  const addSubmission = (sub: StudentSubmissionItem) => {
+  const addSubmission = useCallback((sub: StudentSubmissionItem) => {
     setAssignments((prev) => [sub, ...prev.filter((s) => s.id !== sub.id)]);
-  };
+  }, []);
 
-  const updateSubmissions = (subs: StudentSubmissionItem[]) => {
+  const updateSubmissions = useCallback((subs: StudentSubmissionItem[]) => {
     setAssignments(subs);
-  };
+  }, []);
 
   // Modules Actions (Database Backed)
-  const addModule = (mod: ManagedModuleItem) => {
+  const addModule = useCallback((mod: ManagedModuleItem) => {
     setModules((prev) => [mod, ...prev.filter((m) => m.id !== mod.id)]);
-  };
+  }, []);
 
-  const updateModules = (mods: ManagedModuleItem[]) => {
+  const updateModules = useCallback((mods: ManagedModuleItem[]) => {
     setModules(mods);
     if (mods.length > 0 && mods[0]) {
-      ModuleService.upsertModule(mods[0]);
+      const firstMod = mods[0];
+      import("@/services/module.service").then(({ ModuleService }) => {
+        ModuleService.upsertModule(firstMod);
+      });
     }
-  };
+  }, []);
 
   // Students Actions (Database Backed)
-  const addStudent = (std: StudentUserRecord) => {
+  const addStudent = useCallback((std: StudentUserRecord) => {
     setStudents((prev) => [std, ...prev.filter((s) => s.id !== std.id)]);
-  };
+  }, []);
 
-  const updateStudents = (stds: StudentUserRecord[]) => {
+  const updateStudents = useCallback((stds: StudentUserRecord[]) => {
     setStudents(stds);
-  };
+  }, []);
 
   // Batches Actions (Database Backed)
-  const addBatch = async (batchData: Omit<LMSBatch, "id" | "createdAt" | "studentIds">) => {
+  const addBatch = useCallback(async (batchData: Omit<LMSBatch, "id" | "createdAt" | "studentIds">) => {
     try {
+      const { BatchService } = await import("@/services/batch.service");
       const newDbBatch = await BatchService.createBatch(batchData);
       if (newDbBatch) {
         setBatches((prev) => [newDbBatch, ...prev]);
@@ -276,92 +298,132 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     } catch (e) {
       console.error("Error adding batch:", e);
     }
-  };
+  }, [refreshData]);
 
-  const updateBatch = (id: string, updates: Partial<LMSBatch>) => {
+  const updateBatch = useCallback((id: string, updates: Partial<LMSBatch>) => {
     setBatches((prev) => prev.map((b) => (b.id === id ? { ...b, ...updates } : b)));
-  };
+  }, []);
 
-  const deleteBatch = async (id: string) => {
+  const deleteBatch = useCallback(async (id: string) => {
     setBatches((prev) => prev.filter((b) => b.id !== id));
     try {
+      const { BatchService } = await import("@/services/batch.service");
       await BatchService.deleteBatch(id);
       await refreshData();
     } catch (e) {
       console.error("Error deleting batch:", e);
     }
-  };
+  }, [refreshData]);
 
-  const toggleBatchStatus = (id: string) => {
+  const toggleBatchStatus = useCallback((id: string) => {
     setBatches((prev) =>
       prev.map((b) => (b.id === id ? { ...b, status: (b.status === "active" ? "inactive" : "active") as "active" | "inactive" } : b))
     );
-  };
+  }, []);
 
-  const assignStudentToBatch = async (studentId: string, batchId: string) => {
+  const assignStudentToBatch = useCallback(async (studentId: string, batchId: string) => {
     try {
+      const { BatchService } = await import("@/services/batch.service");
       await BatchService.assignStudent(batchId, studentId);
       await refreshData();
     } catch (e) {
       console.error("Error assigning student to batch:", e);
     }
-  };
+  }, [refreshData]);
 
-  const removeStudentFromBatch = async (studentId: string, batchId: string) => {
+  const removeStudentFromBatch = useCallback(async (studentId: string, batchId: string) => {
     try {
+      const { BatchService } = await import("@/services/batch.service");
       await BatchService.removeStudent(batchId, studentId);
       await refreshData();
     } catch (e) {
       console.error("Error removing student from batch:", e);
     }
-  };
+  }, [refreshData]);
 
-  const transferStudentBatch = async (studentId: string, fromBatchId: string, toBatchId: string) => {
+  const transferStudentBatch = useCallback(async (studentId: string, _fromBatchId: string, toBatchId: string) => {
     await assignStudentToBatch(studentId, toBatchId);
-  };
+  }, [assignStudentToBatch]);
 
-  const recordAttempt = (attempt: AssessmentAttempt) => {
+  const recordAttempt = useCallback((attempt: AssessmentAttempt) => {
     setStudentAttempts((prev) => [attempt, ...prev]);
-  };
+  }, []);
+
+  const contextValue = useMemo<LMSContextType>(
+    () => ({
+      courses,
+      assessments,
+      practiceTracks,
+      assignments,
+      modules,
+      students,
+      studentAttempts,
+      batches,
+      isLoading,
+      refreshData,
+      addCourse,
+      updateCoursesList,
+      deleteCourse,
+      addAssessment,
+      updateAssessmentsList,
+      deleteAssessment,
+      addPracticeTrack,
+      updatePracticeTracks,
+      deletePracticeTrack,
+      addSubmission,
+      updateSubmissions,
+      addModule,
+      updateModules,
+      addStudent,
+      updateStudents,
+      addBatch,
+      updateBatch,
+      deleteBatch,
+      toggleBatchStatus,
+      assignStudentToBatch,
+      removeStudentFromBatch,
+      transferStudentBatch,
+      recordAttempt,
+    }),
+    [
+      courses,
+      assessments,
+      practiceTracks,
+      assignments,
+      modules,
+      students,
+      studentAttempts,
+      batches,
+      isLoading,
+      refreshData,
+      addCourse,
+      updateCoursesList,
+      deleteCourse,
+      addAssessment,
+      updateAssessmentsList,
+      deleteAssessment,
+      addPracticeTrack,
+      updatePracticeTracks,
+      deletePracticeTrack,
+      addSubmission,
+      updateSubmissions,
+      addModule,
+      updateModules,
+      addStudent,
+      updateStudents,
+      addBatch,
+      updateBatch,
+      deleteBatch,
+      toggleBatchStatus,
+      assignStudentToBatch,
+      removeStudentFromBatch,
+      transferStudentBatch,
+      recordAttempt,
+    ]
+  );
 
   return (
-    <LMSContext.Provider
-      value={{
-        courses,
-        assessments,
-        practiceTracks,
-        assignments,
-        modules,
-        students,
-        studentAttempts,
-        batches,
-        isLoading,
-        refreshData,
-        addCourse,
-        updateCoursesList,
-        deleteCourse,
-        addAssessment,
-        updateAssessmentsList,
-        deleteAssessment,
-        addPracticeTrack,
-        updatePracticeTracks,
-        deletePracticeTrack,
-        addSubmission,
-        updateSubmissions,
-        addModule,
-        updateModules,
-        addStudent,
-        updateStudents,
-        addBatch,
-        updateBatch,
-        deleteBatch,
-        toggleBatchStatus,
-        assignStudentToBatch,
-        removeStudentFromBatch,
-        transferStudentBatch,
-        recordAttempt,
-      }}
-    >
+    <LMSContext.Provider value={contextValue}>
       {children}
     </LMSContext.Provider>
   );

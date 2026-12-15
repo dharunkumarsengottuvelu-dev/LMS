@@ -23,14 +23,14 @@ export async function GET(request: NextRequest) {
 
     const adminClient = createAdminClient();
 
-    // 1. Resolve student batch context
-    const batchContext = await getStudentBatchAccess(adminClient, user);
-
-    // 2. Query practice_tracks from database
-    const { data: dbTracks } = await adminClient
-      .from("practice_tracks")
-      .select("*")
-      .order("created_at", { ascending: false }) as any;
+    // 1 & 2. Concurrently resolve student batch context and practice tracks
+    const [batchContext, { data: dbTracks }] = await Promise.all([
+      getStudentBatchAccess(adminClient, user),
+      adminClient
+        .from("practice_tracks")
+        .select("*")
+        .order("created_at", { ascending: false }) as any,
+    ]);
 
     // 3. Map and Filter authorized tracks (Main Modules)
     const allTracks = (dbTracks || []).map((t: any) => {

@@ -142,45 +142,50 @@ export function AutoLogoutProvider({ children }: { children: React.ReactNode }) 
     }
   }, [pathname, profile?.role]);
 
-  // Use a ref for the timeout ID so we can clear it properly
+  // Use refs for handlers and timeout so route transitions don't re-attach global window listeners
   const timeoutIdRef = useRef<NodeJS.Timeout | null>(null);
+  const signOutRef = useRef(signOut);
+  const toastRef = useRef(toast);
 
   useEffect(() => {
-    // Only track idle time if the user is logged in, is a student, and not on auth pages
-    if (!user || profile?.role !== "student" || pathname?.startsWith("/auth")) return;
+    signOutRef.current = signOut;
+    toastRef.current = toast;
+  }, [signOut, toast]);
+
+  const isStudentActive = Boolean(user && profile?.role === "student" && !pathname?.startsWith("/auth"));
+
+  useEffect(() => {
+    if (!isStudentActive) return;
 
     const handleActivity = () => {
       if (timeoutIdRef.current) {
         clearTimeout(timeoutIdRef.current);
       }
-      
+
       timeoutIdRef.current = setTimeout(() => {
-        toast({
+        toastRef.current({
           title: "Session Expired",
           description: "You have been logged out due to inactivity.",
           variant: "destructive",
         });
-        signOut();
+        signOutRef.current();
       }, IDLE_TIMEOUT_MS);
     };
 
     // Set initial timeout
     handleActivity();
 
-    // We throttle the event listener slightly to avoid performance issues with mousemove
-    let isThrottled = false;
+    // Throttle mousemove/scroll churn using timestamp comparison (no extra timeout allocation)
+    let lastResetAt = 0;
     const throttledHandleActivity = () => {
-      if (isThrottled) return;
-      isThrottled = true;
+      const now = Date.now();
+      if (now - lastResetAt < 500) return;
+      lastResetAt = now;
       handleActivity();
-      setTimeout(() => {
-        isThrottled = false;
-      }, 500); // Only reset timer max once every 500ms
     };
 
-    // Attach event listeners for user activity
-    const events = ["mousemove", "keydown", "wheel", "touchstart", "click"];
-    events.forEach((event) => 
+    const events = ["mousemove", "keydown", "wheel", "touchstart", "click"] as const;
+    events.forEach((event) =>
       window.addEventListener(event, throttledHandleActivity, { passive: true })
     );
 
@@ -188,11 +193,11 @@ export function AutoLogoutProvider({ children }: { children: React.ReactNode }) 
       if (timeoutIdRef.current) {
         clearTimeout(timeoutIdRef.current);
       }
-      events.forEach((event) => 
+      events.forEach((event) =>
         window.removeEventListener(event, throttledHandleActivity)
       );
     };
-  }, [user, profile?.role, pathname, signOut, toast]);
+  }, [isStudentActive]);
 
   return <>{children}</>;
 }

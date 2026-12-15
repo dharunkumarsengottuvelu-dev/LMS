@@ -14,7 +14,6 @@ import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { AIFaceTracker } from "@/lib/proctoring/ai-face-tracker";
 
 interface ProctoringConfig {
   enabled: boolean;
@@ -51,6 +50,7 @@ export default function StudentTestsPage() {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState("all");
   const [testsData, setTestsData] = useState<ScheduledTest[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -73,10 +73,12 @@ export default function StudentTestsPage() {
   };
 
   useEffect(() => {
+    let active = true;
     async function loadTests() {
+      setIsLoading(true);
       try {
         const res = await fetch("/api/student/tests");
-        if (res.ok) {
+        if (res.ok && active) {
           const data = await res.json();
           if (data.tests && Array.isArray(data.tests)) {
             setTests(data.tests);
@@ -85,9 +87,14 @@ export default function StudentTestsPage() {
         }
       } catch (err) {
         console.error("Failed to load student tests", err);
+      } finally {
+        if (active) setIsLoading(false);
       }
     }
     loadTests();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Modals for distinct card actions
@@ -168,6 +175,7 @@ export default function StudentTestsPage() {
         setReferencePhoto(dataUrl);
         if (typeof window !== "undefined") {
           sessionStorage.setItem("candidate_reference_photo", dataUrl);
+          const { AIFaceTracker } = await import("@/lib/proctoring/ai-face-tracker");
           const tracker = new AIFaceTracker();
           tracker.extractFaceEmbedding(dataUrl).then((emb) => {
             if (emb) {
@@ -310,6 +318,21 @@ export default function StudentTestsPage() {
         </div>
 
         <TabsContent value={activeTab} className="mt-0">
+          {isLoading ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {[1, 2, 3].map((i) => (
+                <Card key={i} className="bg-white dark:bg-[#18181B] border border-[#E5E7EB] dark:border-[#27272A] rounded-2xl p-6 space-y-4 animate-pulse">
+                  <div className="flex items-center justify-between">
+                    <div className="h-5 w-24 bg-slate-200 dark:bg-zinc-800 rounded" />
+                    <div className="h-5 w-16 bg-slate-200 dark:bg-zinc-800 rounded-full" />
+                  </div>
+                  <div className="h-6 w-3/4 bg-slate-200 dark:bg-zinc-800 rounded" />
+                  <div className="h-24 bg-slate-100 dark:bg-zinc-800/60 rounded-xl" />
+                  <div className="h-10 bg-slate-200 dark:bg-zinc-800 rounded-xl" />
+                </Card>
+              ))}
+            </div>
+          ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredTests.map((test) => (
               <Card
@@ -426,6 +449,7 @@ export default function StudentTestsPage() {
               </Card>
             ))}
           </div>
+          )}
         </TabsContent>
       </Tabs>
 

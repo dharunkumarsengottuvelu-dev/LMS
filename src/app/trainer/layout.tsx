@@ -1,6 +1,5 @@
 import { TrainerTopNav } from "@/components/layouts/trainer-top-nav";
-import { createClient } from "@/lib/supabase/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { getAuthenticatedUser, getAuthenticatedProfile } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import type { Metadata } from "next";
@@ -14,35 +13,14 @@ export default async function TrainerLayout({ children }: { children: React.Reac
   const headersList = await headers();
   const { fullOriginalPath } = getOriginalRequestPath(headersList, "/trainer/dashboard");
 
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const { data: { user } } = await getAuthenticatedUser();
 
   if (!user) {
     const nextTarget = fullOriginalPath || "/trainer/dashboard";
     redirect(`/login?error=session_expired&next=${encodeURIComponent(nextTarget)}`);
   }
 
-  let { data: profileData } = await supabase
-    .from("profiles")
-    .select("role, status")
-    .or(`user_id.eq.${user.id},id.eq.${user.id}${user.email ? `,email.eq.${user.email}` : ""}`)
-    .maybeSingle();
-
-  if (!profileData) {
-    try {
-      const adminClient = createAdminClient();
-      const { data } = await adminClient
-        .from("profiles")
-        .select("role, status")
-        .or(`user_id.eq.${user.id},id.eq.${user.id}${user.email ? `,email.eq.${user.email}` : ""}`)
-        .maybeSingle();
-      if (data) profileData = data as any;
-    } catch (e) {
-      console.warn("Trainer layout: fallback profile fetch error", e);
-    }
-  }
-
-  const profile = profileData as { role?: string; status?: string } | null;
+  const profile = await getAuthenticatedProfile(user.id, user.email);
   if (profile?.status === "suspended") {
     redirect("/login?error=suspended");
   }

@@ -65,104 +65,198 @@ export function formatNotificationTime(dateStr: string): string {
 }
 
 /**
- * Comprehensive React hook for student notifications with polling and optimistic updates.
+ * Shared user-scoped notifications store with in-flight request deduplication.
+ * Prevents duplicate API polling when multiple components (TopNav + Dashboard) mount useStudentNotifications().
  * Read state is 100% database-backed — no localStorage overrides.
  */
-export function useStudentNotifications() {
-  const { user, session, loading } = useAuth();
-  const isAuthenticated = !loading && !!user && !!session;
+interface SharedNotificationsStore {
+  userId: string | null;
+  notifications: NotificationItem[];
+  isLoading: boolean;
+  lastFetchedAt: number;
+  inflightPromise: Promise<void> | null;
+  subscribers: Set<() => void>;
+}
 
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [isPending, startTransition] = useTransition();
-  const lastFetchRef = useRef<number>(0);
-  const isFetchingRef = useRef<boolean>(false);
+const sharedStore: SharedNotificationsStore = {
+  userId: null,
+  notifications: [],
+  isLoading: false,
+  lastFetchedAt: 0,
+  inflightPromise: null,
+  subscribers: new Set(),
+};
 
-  const fetchNotifications = useCallback(async (force = false) => {
-    if (!isAuthenticated || isFetchingRef.current) {
-      return;
-    }
+let activePollUsers = 0;
+let sharedInterval: ReturnType<typeof setInterval> | null = null;
+let listenersAttached = false;
 
-    // Throttle non-forced fetches to once every 45s minimum
-    const now = Date.now();
-    if (!force && now - lastFetchRef.current < 45000) {
-      return;
-    }
+function notifySubscribers() {
+  sharedStore.subscribers.forEach((cb) => cb());
+}
 
+function resetSharedStore(nextUserId: string | null) {
+  sharedStore.userId = nextUserId;
+  sharedStore.notifications = [];
+  sharedStore.isLoading = false;
+  sharedStore.lastFetchedAt = 0;
+  sharedStore.inflightPromise = null;
+  notifySubscribers();
+}
+
+async function fetchSharedNotifications(userId: string, force = false): Promise<void> {
+  if (!userId) return;
+
+  if (sharedStore.userId !== userId) {
+    resetSharedStore(userId);
+  }
+
+  const now = Date.now();
+  if (!force && sharedStore.lastFetchedAt > 0 && now - sharedStore.lastFetchedAt < 45000) {
+    return;
+  }
+
+  if (sharedStore.inflightPromise) {
+    return sharedStore.inflightPromise;
+  }
+
+  sharedStore.isLoading = sharedStore.notifications.length === 0;
+  notifySubscribers();
+
+  sharedStore.inflightPromise = (async () => {
     try {
-      isFetchingRef.current = true;
-      setIsLoading(true);
       const res = await fetch("/api/student/notifications", {
         headers: { "Cache-Control": "no-cache" },
       });
 
-      lastFetchRef.current = Date.now();
+      // Ignore stale response if user changed while request was in flight
+      if (sharedStore.userId !== userId) return;
+
+      sharedStore.lastFetchedAt = Date.now();
 
       if (res.status === 401) {
-        setIsLoading(false);
-        isFetchingRef.current = false;
+        sharedStore.isLoading = false;
+        notifySubscribers();
         return;
       }
 
       if (res.ok) {
         const data = await res.json();
-        const rawList: NotificationItem[] = Array.isArray(data.notifications) ? data.notifications : [];
+        if (sharedStore.userId !== userId) return;
 
-        // Normalize: always use link_url over link if both exist
-        const normalized = rawList.map((n) => ({
+        const rawList: NotificationItem[] = Array.isArray(data.notifications) ? data.notifications : [];
+        sharedStore.notifications = rawList.map((n) => ({
           ...n,
           link: n.link_url || n.link || null,
         }));
-
-        startTransition(() => {
-          setNotifications(normalized);
-          setIsLoading(false);
-        });
-      } else {
-        setIsLoading(false);
       }
     } catch (err) {
       console.warn("Failed to fetch student notifications:", err);
-      setIsLoading(false);
     } finally {
-      isFetchingRef.current = false;
+      sharedStore.isLoading = false;
+      sharedStore.inflightPromise = null;
+      notifySubscribers();
     }
-  }, [isAuthenticated]);
+  })();
+
+  return sharedStore.inflightPromise;
+}
+
+export function useStudentNotifications() {
+  const { user, session, loading } = useAuth();
+  const isAuthenticated = !loading && !!user && !!session;
+  const userId = user?.id ?? null;
+
+  const [, setVersion] = useState(0);
+  const [, startTransition] = useTransition();
+  const userIdRef = useRef<string | null>(userId);
 
   useEffect(() => {
-    if (!isAuthenticated) {
-      setNotifications([]);
-      setIsLoading(false);
+    userIdRef.current = userId;
+  }, [userId]);
+
+  useEffect(() => {
+    const sync = () => {
+      startTransition(() => {
+        setVersion((v) => v + 1);
+      });
+    };
+    sharedStore.subscribers.add(sync);
+    return () => {
+      sharedStore.subscribers.delete(sync);
+    };
+  }, []);
+
+  const fetchNotifications = useCallback(
+    async (force = false) => {
+      if (!isAuthenticated || !userId) return;
+      await fetchSharedNotifications(userId, force);
+    },
+    [isAuthenticated, userId]
+  );
+
+  useEffect(() => {
+    if (!isAuthenticated || !userId) {
+      if (sharedStore.userId !== null) {
+        resetSharedStore(null);
+      }
       return;
     }
 
-    fetchNotifications(true);
+    if (sharedStore.userId !== userId) {
+      resetSharedStore(userId);
+    }
 
-    // 1. Periodic background polling every 60 seconds
-    const interval = setInterval(() => fetchNotifications(false), 60000);
+    fetchSharedNotifications(userId, sharedStore.lastFetchedAt === 0);
 
-    // 2. Revalidate when tab regains focus or becomes visible (with 60s cooldown)
+    activePollUsers += 1;
+
     const handleFocus = () => {
-      if (document.visibilityState === "visible") {
-        fetchNotifications(false);
+      if (document.visibilityState === "visible" && userIdRef.current) {
+        fetchSharedNotifications(userIdRef.current, false);
       }
     };
-    window.addEventListener("focus", handleFocus);
-    document.addEventListener("visibilitychange", handleFocus);
 
-    // 3. Listen for internal broadcast events (e.g., after sending a message)
     const handleCustomUpdate = () => {
-      fetchNotifications(true);
+      if (userIdRef.current) {
+        fetchSharedNotifications(userIdRef.current, true);
+      }
     };
-    window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, handleCustomUpdate);
+
+    if (!sharedInterval) {
+      sharedInterval = setInterval(() => {
+        if (userIdRef.current && document.visibilityState === "visible") {
+          fetchSharedNotifications(userIdRef.current, false);
+        }
+      }, 60000);
+    }
+
+    if (!listenersAttached && typeof window !== "undefined") {
+      listenersAttached = true;
+      window.addEventListener("focus", handleFocus);
+      document.addEventListener("visibilitychange", handleFocus);
+      window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, handleCustomUpdate);
+    }
 
     return () => {
-      clearInterval(interval);
-      window.removeEventListener("focus", handleFocus);
-      document.removeEventListener("visibilitychange", handleFocus);
-      window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, handleCustomUpdate);
+      activePollUsers = Math.max(0, activePollUsers - 1);
+      if (activePollUsers === 0) {
+        if (sharedInterval) {
+          clearInterval(sharedInterval);
+          sharedInterval = null;
+        }
+        if (listenersAttached && typeof window !== "undefined") {
+          listenersAttached = false;
+          window.removeEventListener("focus", handleFocus);
+          document.removeEventListener("visibilitychange", handleFocus);
+          window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, handleCustomUpdate);
+        }
+      }
     };
-  }, [fetchNotifications, isAuthenticated, user?.id]);
+  }, [isAuthenticated, userId]);
+
+  const notifications = isAuthenticated && sharedStore.userId === userId ? sharedStore.notifications : [];
+  const isLoading = isAuthenticated && sharedStore.userId === userId ? sharedStore.isLoading : false;
 
   // Calculate dynamic unread count from database state only
   const unreadCount = notifications.filter((n) => !n.is_read).length;
@@ -171,10 +265,10 @@ export function useStudentNotifications() {
   const markAsRead = useCallback(async (id: string) => {
     if (!id) return;
 
-    // Optimistically update UI immediately
-    setNotifications((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, is_read: true } : item))
+    sharedStore.notifications = sharedStore.notifications.map((item) =>
+      item.id === id ? { ...item, is_read: true } : item
     );
+    notifySubscribers();
 
     try {
       await fetch("/api/student/notifications", {
@@ -189,8 +283,8 @@ export function useStudentNotifications() {
 
   // Mark all notifications as read
   const markAllAsRead = useCallback(async () => {
-    // Optimistically update all
-    setNotifications((prev) => prev.map((item) => ({ ...item, is_read: true })));
+    sharedStore.notifications = sharedStore.notifications.map((item) => ({ ...item, is_read: true }));
+    notifySubscribers();
 
     try {
       await fetch("/api/student/notifications", {
@@ -206,7 +300,9 @@ export function useStudentNotifications() {
   // Delete a notification
   const deleteNotification = useCallback(async (id: string) => {
     if (!id) return;
-    setNotifications((prev) => prev.filter((item) => item.id !== id));
+    sharedStore.notifications = sharedStore.notifications.filter((item) => item.id !== id);
+    notifySubscribers();
+
     try {
       await fetch(`/api/student/notifications?id=${encodeURIComponent(id)}`, {
         method: "DELETE",

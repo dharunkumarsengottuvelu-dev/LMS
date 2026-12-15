@@ -344,32 +344,38 @@ export class InstitutionPerformanceService {
   /**
    * Authoritative calculation of Batch Performance for all students in a batch.
    */
-  static async getBatchPerformance(batchId: string, searchQuery?: string): Promise<{
+  static async getBatchPerformance(
+    batchId: string,
+    searchQuery?: string,
+    sharedData?: {
+      assessments?: any[];
+      activeTimeMap?: Record<string, any>;
+    }
+  ): Promise<{
     batch: { id: string; name: string; code: string; studentCount: number };
     students: StudentBatchPerformanceRow[];
   }> {
     const adminClient = createAdminClient();
 
-    // 1. Fetch batch metadata
-    const { data: batchData } = await adminClient
-      .from("batches")
-      .select("id, name, batch_name, code")
-      .eq("id", batchId)
-      .maybeSingle();
+    // 1 & 2. Concurrently fetch batch metadata and all student IDs for this batch
+    const [{ data: batchData }, { data: members }, { data: directProfiles }] = await Promise.all([
+      adminClient
+        .from("batches")
+        .select("id, name, batch_name, code")
+        .eq("id", batchId)
+        .maybeSingle(),
+      adminClient
+        .from("batch_members")
+        .select("user_id")
+        .eq("batch_id", batchId),
+      adminClient
+        .from("profiles")
+        .select("id, user_id")
+        .eq("batch_id", batchId),
+    ]);
 
     const batchName = batchData?.name || batchData?.batch_name || `Batch #${batchId.slice(0, 6)}`;
     const batchCode = batchData?.code || `B-${batchId.slice(0, 6).toUpperCase()}`;
-
-    // 2. Fetch all student IDs for this batch
-    const { data: members } = await adminClient
-      .from("batch_members")
-      .select("user_id")
-      .eq("batch_id", batchId);
-
-    const { data: directProfiles } = await adminClient
-      .from("profiles")
-      .select("id, user_id")
-      .eq("batch_id", batchId);
 
     const studentIdSet = new Set<string>();
     (members || []).forEach((m: any) => { if (m.user_id) studentIdSet.add(m.user_id); });
@@ -387,7 +393,7 @@ export class InstitutionPerformanceService {
 
     const studentIds = Array.from(studentIdSet);
 
-    // 3. Concurrently query real database datasets in parallel
+    // 3. Concurrently query real database datasets in parallel (reusing shared data when available)
     const [
       profilesRes,
       enrollmentsRes,
@@ -412,10 +418,14 @@ export class InstitutionPerformanceService {
         .from("assessment_attempts")
         .select("id, assessment_id, student_id, status, score, total_marks, percentage, submitted_at, created_at")
         .in("student_id", studentIds),
-      adminClient
-        .from("assessments")
-        .select("id, title, type, total_marks"),
-      ActiveTimeService.getAllStudentsActiveTime().catch(() => ({})),
+      sharedData?.assessments
+        ? Promise.resolve({ data: sharedData.assessments })
+        : adminClient
+            .from("assessments")
+            .select("id, title, type, total_marks"),
+      sharedData?.activeTimeMap
+        ? Promise.resolve(sharedData.activeTimeMap)
+        : ActiveTimeService.getAllStudentsActiveTime().catch(() => ({})),
     ]);
 
     const studentProfiles = profilesRes?.data || [];
@@ -897,8 +907,19 @@ export class InstitutionPerformanceService {
       };
     }
 
+    const adminClient = createAdminClient();
+    const [{ data: sharedAssessments }, sharedActiveTimeMap] = await Promise.all([
+      adminClient.from("assessments").select("id, title, type, total_marks"),
+      ActiveTimeService.getAllStudentsActiveTime().catch(() => ({})),
+    ]);
+
     const batchResults = await Promise.all(
-      batches.map((b) => this.getBatchPerformance(b.id))
+      batches.map((b) =>
+        this.getBatchPerformance(b.id, undefined, {
+          assessments: sharedAssessments || [],
+          activeTimeMap: sharedActiveTimeMap as Record<string, any>,
+        })
+      )
     );
 
     let totalStudents = 0;

@@ -2,14 +2,48 @@ import { createBrowserClient } from "@supabase/ssr";
 import type { Database } from "./database.types";
 import { deduplicateCookies } from "./cookie-utils";
 
-// Singleton pattern for browser client
+// Singleton pattern for browser client (client-side only)
 let client: ReturnType<typeof createBrowserClient<Database>> | null = null;
 
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+const SUPABASE_URL = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/+$/, "");
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "";
 
+/**
+ * Rewrites browser HTTP(S) Supabase requests to the same-origin `/supabase-api` Next.js rewrite.
+ * This eliminates cross-origin CORS preflights and bypasses client-side ISP/Cloudflare 526 errors
+ * while preserving the canonical SUPABASE_URL for cookie storageKey naming and Realtime WebSockets.
+ */
+function createProxiedFetch(): typeof fetch {
+  return (input: RequestInfo | URL, init?: RequestInit) => {
+    if (typeof window !== "undefined" && SUPABASE_URL) {
+      try {
+        const rawUrl =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+            ? input.toString()
+            : input.url;
+
+        if (rawUrl.startsWith(SUPABASE_URL)) {
+          const pathAndQuery = rawUrl.slice(SUPABASE_URL.length);
+          const proxiedUrl = `${window.location.origin}/supabase-api${pathAndQuery.startsWith("/") ? pathAndQuery : `/${pathAndQuery}`}`;
+
+          if (input instanceof Request) {
+            return fetch(new Request(proxiedUrl, input), init);
+          }
+          return fetch(proxiedUrl, init);
+        }
+      } catch {
+        // Fallback to direct fetch if URL parsing fails
+      }
+    }
+    return fetch(input, init);
+  };
+}
+
 export function createClient() {
-  if (client) return client;
+  const isBrowser = typeof window !== "undefined";
+  if (isBrowser && client) return client;
 
   const userStorageAdapter = {
     getItem: (key: string): string | null => {
@@ -36,17 +70,20 @@ export function createClient() {
     },
   };
 
-  client = createBrowserClient<Database>(
+  const browserClient = createBrowserClient<Database>(
     SUPABASE_URL,
     SUPABASE_ANON_KEY,
     {
+      global: {
+        fetch: createProxiedFetch(),
+      },
       auth: {
         userStorage: userStorageAdapter,
       },
       cookieOptions: {
         path: "/",
         sameSite: "lax",
-        secure: typeof window !== "undefined" && window.location.protocol === "https:",
+        secure: isBrowser && window.location.protocol === "https:",
       },
       cookies: {
         encode: "tokens-only",
@@ -96,5 +133,9 @@ export function createClient() {
     }
   );
 
-  return client;
+  if (isBrowser) {
+    client = browserClient;
+  }
+
+  return browserClient;
 }

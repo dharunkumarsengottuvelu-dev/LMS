@@ -9,31 +9,43 @@ export async function GET() {
     if (auth.errorResponse) return auth.errorResponse;
     const adminClient = auth.adminClient!;
 
-    const { data: coursesData, error } = await adminClient
-      .from("courses")
-      .select("*")
-      .order("created_at", { ascending: false });
+    // Concurrently fetch courses, profiles, auth users, batch_members, and batches
+    const [
+      { data: coursesData, error },
+      { data: profilesData },
+      authUsersRes,
+      { data: batchMembersData },
+      { data: batchesData },
+    ] = await Promise.all([
+      adminClient
+        .from("courses")
+        .select("*")
+        .order("created_at", { ascending: false }),
+      adminClient
+        .from("profiles")
+        .select("id, user_id, first_name, last_name, email, role, batch_name, batch, batch_id")
+        .order("created_at", { ascending: false }),
+      adminClient.auth.admin.listUsers({ perPage: 1000 }).catch((e) => {
+        console.warn("Could not list auth users in courses route:", e);
+        return { data: { users: [] as any[] } };
+      }),
+      adminClient
+        .from("batch_members")
+        .select("batch_id, user_id"),
+      adminClient
+        .from("batches")
+        .select("id, name, batch_name, code, description, status")
+        .order("created_at", { ascending: false }),
+    ]);
 
     if (error) {
       throw error;
     }
 
-    // Fetch all profiles & auth users
-    const { data: profilesData } = await adminClient
-      .from("profiles")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    let authUsers: any[] = [];
-    try {
-      const { data: authData } = await adminClient.auth.admin.listUsers({ perPage: 1000 });
-      authUsers = authData?.users || [];
-    } catch (e) {
-      console.warn("Could not list auth users in courses route:", e);
-    }
-
+    const authUsers: any[] = (authUsersRes as any)?.data?.users || [];
     const profileUserIdSet = new Set((profilesData || []).map((p: any) => p.user_id));
     const mergedProfiles: any[] = [...(profilesData || [])];
+    const missingProfiles: any[] = [];
 
     for (const au of authUsers) {
       if (!profileUserIdSet.has(au.id)) {
@@ -46,7 +58,7 @@ export async function GET() {
         const lastName = meta.last_name || nameParts.slice(1).join(" ") || "";
         const role = meta.role || "student";
 
-        const newProfile = {
+        missingProfiles.push({
           user_id: au.id,
           first_name: firstName,
           last_name: lastName,
@@ -55,25 +67,25 @@ export async function GET() {
           status: "active",
           created_at: au.created_at || new Date().toISOString(),
           updated_at: au.updated_at || new Date().toISOString(),
-        };
+        });
+      }
+    }
 
-        const { data: inserted } = await adminClient
-          .from("profiles")
-          .insert(newProfile)
-          .select("*")
-          .maybeSingle();
+    if (missingProfiles.length > 0) {
+      const { data: insertedProfiles } = await adminClient
+        .from("profiles")
+        .upsert(missingProfiles, { onConflict: "user_id", ignoreDuplicates: true })
+        .select("id, user_id, first_name, last_name, email, role, batch_name, batch, batch_id");
 
-        if (inserted) {
-          mergedProfiles.push(inserted);
-        } else {
-          mergedProfiles.push({ ...newProfile, id: au.id });
-        }
+      if (Array.isArray(insertedProfiles) && insertedProfiles.length > 0) {
+        mergedProfiles.push(...insertedProfiles);
+      } else {
+        missingProfiles.forEach((p) => mergedProfiles.push({ ...p, id: p.user_id }));
       }
     }
 
     const studentProfiles = mergedProfiles.filter((p: any) => {
       const r = (p.role || "").toLowerCase();
-      const em = (p.email || "").toLowerCase();
       return r === "student";
     });
 
@@ -89,20 +101,10 @@ export async function GET() {
       };
     });
 
-    // Fetch batch_members for student counts
-    const { data: batchMembersData } = await adminClient
-      .from("batch_members")
-      .select("batch_id, user_id");
-
     const batchMemberCounts: Record<string, number> = {};
     (batchMembersData || []).forEach((bm: any) => {
       batchMemberCounts[bm.batch_id] = (batchMemberCounts[bm.batch_id] || 0) + 1;
     });
-
-    const { data: batchesData } = await adminClient
-      .from("batches")
-      .select("id, name, batch_name, code, description, status")
-      .order("created_at", { ascending: false });
 
     const mappedBatches: any[] = (batchesData || []).map((b: any) => {
       let meta: any = {};

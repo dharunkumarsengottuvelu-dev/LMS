@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, memo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,7 +27,7 @@ interface StudentDashboardData {
   stats: { enrolledCourses: number; completedCourses: number; certificates: number };
 }
 
-function StatCard({
+const StatCard = memo(function StatCard({
   value, label, href, badgeText
 }: {
   value: number; label: string; href: string; badgeText?: string;
@@ -51,7 +51,7 @@ function StatCard({
       </Card>
     </Link>
   );
-}
+});
 
 export function StudentDashboardClient({ data }: { data: StudentDashboardData }) {
   const router = useRouter();

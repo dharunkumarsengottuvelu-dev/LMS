@@ -17,6 +17,8 @@ export async function GET() {
     const [
       { data: assessmentsData, error: assessmentsError },
       { data: practiceTracksData },
+      { data: batchMembersData },
+      { data: batchesData },
     ] = await Promise.all([
       adminClient
         .from("assessments")
@@ -25,6 +27,13 @@ export async function GET() {
       adminClient
         .from("practice_tracks")
         .select("id, sub_modules, tags"),
+      adminClient
+        .from("batch_members")
+        .select("batch_id, user_id"),
+      adminClient
+        .from("batches")
+        .select("id, name, batch_name, code, description, status")
+        .order("created_at", { ascending: false }),
     ]);
 
     if (assessmentsError) {
@@ -38,20 +47,10 @@ export async function GET() {
       (a: any) => !isPracticeAssessment(a, practiceIdSet)
     );
 
-    // Fetch batch_members for student counts
-    const { data: batchMembersData } = await adminClient
-      .from("batch_members")
-      .select("batch_id, user_id");
-
     const batchMemberCounts: Record<string, number> = {};
     (batchMembersData || []).forEach((bm: any) => {
       batchMemberCounts[bm.batch_id] = (batchMemberCounts[bm.batch_id] || 0) + 1;
     });
-
-    const { data: batchesData } = await adminClient
-      .from("batches")
-      .select("id, name, batch_name, code, description, status")
-      .order("created_at", { ascending: false });
 
     const mappedBatches: any[] = (batchesData || []).map((b: any) => {
       let meta: any = {};

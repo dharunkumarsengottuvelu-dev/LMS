@@ -21,8 +21,10 @@ export default function TrainerDashboardPage() {
   const [assessments, setAssessments] = useState<any[]>([]);
   const [assignments, setAssignments] = useState<any[]>([]);
   const [selectedBatchId, setSelectedBatchId] = useState<string>("all");
+  const [isLoading, setIsLoading] = useState<boolean>(true);
 
   React.useEffect(() => {
+    let active = true;
     async function loadData() {
       try {
         const supabase = createClient();
@@ -43,6 +45,8 @@ export default function TrainerDashboardPage() {
           supabase.from("assessments").select("id, title, status, duration_minutes, total_marks"),
           supabase.from("assignments").select("id, title, status, due_date"),
         ]);
+
+        if (!active) return;
 
         // 1. Batches & Memberships
         const batchStudentMap = new Map<string, string[]>();
@@ -105,9 +109,14 @@ export default function TrainerDashboardPage() {
         if (asData) setAssignments(asData);
       } catch (err) {
         console.error("Failed to load trainer dashboard data:", err);
+      } finally {
+        if (active) setIsLoading(false);
       }
     }
     loadData();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Selected Batch details
@@ -152,6 +161,23 @@ export default function TrainerDashboardPage() {
       filteredStudents.some((s) => s.name.toLowerCase() === a.studentName.toLowerCase())
     );
   }, [assignments, filteredStudents, selectedBatchId]);
+
+  if (isLoading) {
+    return (
+      <div className="space-y-8 animate-pulse">
+        <div className="h-16 bg-card rounded-2xl border border-border" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="h-28 bg-card rounded-2xl border border-border" />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-8 h-80 bg-card rounded-2xl border border-border" />
+          <div className="lg:col-span-4 h-80 bg-card rounded-2xl border border-border" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-8 animate-fade-up">

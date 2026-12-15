@@ -22,8 +22,14 @@ export function createAdminClient() {
 
 // This client is used in the browser and triggers the Google Sign-In
 export function createBrowserClient() {
-  const proxyUrl = process.env.NEXT_PUBLIC_SUPABASE_PROXY_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+  const proxyUrl =
+    typeof window !== "undefined"
+      ? `${window.location.origin}/supabase-api`
+      : process.env.NEXT_PUBLIC_SUPABASE_PROXY_URL || supabaseUrl;
+  const anonKey =
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
   if (!proxyUrl || !anonKey) {
     throw new Error(
@@ -31,5 +37,13 @@ export function createBrowserClient() {
     );
   }
 
-  return createClient(proxyUrl, anonKey);
+  let storageKey: string | undefined;
+  if (supabaseUrl) {
+    try {
+      const ref = new URL(supabaseUrl).hostname.split(".")[0];
+      if (ref) storageKey = `sb-${ref}-auth-token`;
+    } catch {}
+  }
+
+  return createClient(proxyUrl, anonKey, storageKey ? { auth: { storageKey } } : undefined);
 }

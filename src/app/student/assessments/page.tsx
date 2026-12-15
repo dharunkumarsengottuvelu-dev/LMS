@@ -14,7 +14,6 @@ import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { AIFaceTracker } from "@/lib/proctoring/ai-face-tracker";
 
 interface ProctoringConfig {
   enabled: boolean;
@@ -172,6 +171,7 @@ export default function StudentAssessmentsPage() {
         setReferencePhoto(dataUrl);
         if (typeof window !== "undefined") {
           sessionStorage.setItem("candidate_reference_photo", dataUrl);
+          const { AIFaceTracker } = await import("@/lib/proctoring/ai-face-tracker");
           const tracker = new AIFaceTracker();
           tracker.extractFaceEmbedding(dataUrl).then((emb) => {
             if (emb) {

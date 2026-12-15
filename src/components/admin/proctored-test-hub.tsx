@@ -57,7 +57,15 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
-import { BulkUploadCard, BulkUploadModal } from "@/components/admin/bulk-upload";
+import dynamic from "next/dynamic";
+const BulkUploadCard = dynamic(
+  () => import("@/components/admin/bulk-upload").then((m) => m.BulkUploadCard),
+  { ssr: false }
+);
+const BulkUploadModal = dynamic(
+  () => import("@/components/admin/bulk-upload").then((m) => m.BulkUploadModal),
+  { ssr: false }
+);
 import {
   Dialog,
   DialogContent,
@@ -74,7 +82,10 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
-import { CodingProblemCreator } from "@/components/admin/coding-problem-creator";
+const CodingProblemCreator = dynamic(
+  () => import("@/components/admin/coding-problem-creator").then((m) => m.CodingProblemCreator),
+  { ssr: false }
+);
 import { PageHeader } from "@/components/layouts/page-header";
 import { VisibilitySelector } from "@/components/admin/visibility-selector";
 import { AutoSaveBadge } from "@/components/ui/auto-save-badge";
