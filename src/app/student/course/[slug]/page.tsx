@@ -11,7 +11,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Progress } from "@/components/ui/progress";
 import { useToast, toast as directToast } from "@/hooks/use-toast";
 import dynamic from "next/dynamic";
-import { getErrorMessage } from "@/lib/utils";
+import { getErrorMessage, normalizeQuestionImages } from "@/lib/utils";
+import { QuestionImagePreview } from "@/components/quiz/question-image";
 const CustomVideoPlayer = dynamic(
   () => import("@/components/video/custom-video-player").then((m) => m.CustomVideoPlayer),
   {
@@ -131,8 +132,11 @@ type ContentType = "video" | "mcq" | "coding" | "reading";
 interface QuizQuestionItem {
   id: string;
   question: string;
+  imageUrl?: string;
+  images?: string[];
   type: "single" | "multiple";
   options: string[];
+  optionImages?: (string | undefined)[];
   correctIndex?: number;
   correctIndexes?: number[];
   explanation?: string;
@@ -295,19 +299,25 @@ function parseQuizQuestions(rawQuiz?: any): QuizQuestionItem[] {
       const rawOptions = Array.isArray(q.options) ? q.options : [];
 
       const cleanOptions: string[] = [];
+      const cleanOptionImages: (string | undefined)[] = [];
       const correctIdxs: number[] = [];
 
       rawOptions.forEach((opt: any, oIdx: number) => {
+        const inlineOptImg = Array.isArray(q.optionImages) ? q.optionImages[oIdx] : undefined;
         if (typeof opt === "string") {
           cleanOptions.push(opt);
+          cleanOptionImages.push(inlineOptImg || undefined);
         } else if (opt && typeof opt === "object") {
-          const text = opt.text || opt.label || opt.option || opt.optionText || `Option ${oIdx + 1}`;
+          const optImg = opt.imageUrl || opt.image_url || inlineOptImg || undefined;
+          const text = opt.text || opt.label || opt.option || opt.optionText || (optImg ? "" : `Option ${oIdx + 1}`);
           cleanOptions.push(String(text));
+          cleanOptionImages.push(optImg);
           if (opt.isCorrect || opt.correct) {
             correctIdxs.push(oIdx);
           }
         } else {
           cleanOptions.push(String(opt));
+          cleanOptionImages.push(inlineOptImg || undefined);
         }
       });
 
@@ -346,12 +356,16 @@ function parseQuizQuestions(rawQuiz?: any): QuizQuestionItem[] {
       }
 
       const isMultiple = q.type === "multiple" || correctIdxs.length > 1;
+      const qImages = normalizeQuestionImages(q.imageUrl || q.image_url, q.images);
 
       return {
         id: q.id || `q_${idx + 1}`,
         question: qText,
+        imageUrl: qImages[0] || undefined,
+        images: qImages.length > 0 ? qImages : undefined,
         type: isMultiple ? "multiple" : "single",
         options: cleanOptions,
+        optionImages: cleanOptionImages.some(Boolean) ? cleanOptionImages : undefined,
         correctIndex: correctIdxs[0] ?? 0,
         correctIndexes: correctIdxs,
         explanation: q.explanation || "Instructor assessment review."
@@ -933,10 +947,20 @@ export default function StudentCoursePlayerPage() {
                     </div>
 
                     {/* Question Statement */}
-                    <div className="p-4 bg-[#2563EB]/5 border border-[#2563EB]/20 rounded-xl">
-                      <p className="text-sm font-semibold text-[#111827] dark:text-[#FAFAFA]">
-                        {currentQuizQ.question}
-                      </p>
+                    <div className="p-4 bg-[#2563EB]/5 border border-[#2563EB]/20 rounded-xl space-y-3">
+                      {currentQuizQ.question && (
+                        <p className="text-sm font-semibold text-[#111827] dark:text-[#FAFAFA]">
+                          {currentQuizQ.question}
+                        </p>
+                      )}
+                      {normalizeQuestionImages(currentQuizQ.imageUrl, currentQuizQ.images).length > 0 && (
+                        <QuestionImagePreview
+                          src={currentQuizQ.imageUrl}
+                          images={currentQuizQ.images}
+                          alt="Quiz question figure"
+                          maxHeightClass="max-h-[300px]"
+                        />
+                      )}
                     </div>
 
                     {/* Answer Options */}
@@ -945,6 +969,7 @@ export default function StudentCoursePlayerPage() {
                         const chosenList = selectedQuizAnswers[currentQuizQ.id] || [];
                         const isSelected = chosenList.includes(idx);
                         const isSubmitted = quizSubmittedMap[currentQuizQ.id] ?? false;
+                        const optImage = currentQuizQ.optionImages?.[idx];
 
                         const correctSet = new Set(
                           currentQuizQ.type === "multiple"
@@ -970,22 +995,31 @@ export default function StudentCoursePlayerPage() {
                             key={idx}
                             type="button"
                             onClick={() => handleOptionSelect(currentQuizQ.id, idx, currentQuizQ.type)}
-                            className={`w-full text-left p-4 rounded-xl border text-sm transition-all flex items-center justify-between ${optionStyle}`}
+                            className={`w-full text-left p-4 rounded-xl border text-sm transition-all flex items-start justify-between gap-3 ${optionStyle}`}
                           >
-                            <div className="flex items-center gap-3">
-                              <span className="font-mono text-xs text-[#6B7280]">
+                            <div className="flex items-start gap-3 min-w-0 flex-1">
+                              <span className="font-mono text-xs text-[#6B7280] mt-0.5 shrink-0">
                                 {currentQuizQ.type === "multiple"
                                    ? (isSelected ? "[x]" : "[ ]")
                                   : (isSelected ? "(o)" : "( )")}
                               </span>
-                              <span>{opt}</span>
+                              <div className="min-w-0 flex-1 space-y-2">
+                                {opt && <span className="block">{opt}</span>}
+                                {optImage && (
+                                  <QuestionImagePreview
+                                    src={optImage}
+                                    compactHeader
+                                    maxHeightClass="max-h-[140px]"
+                                  />
+                                )}
+                              </div>
                             </div>
 
                             {isSelected && !isSubmitted && (
-                              <span className="text-xs font-bold text-[#2563EB]">Selected</span>
+                              <span className="text-xs font-bold text-[#2563EB] shrink-0">Selected</span>
                             )}
                             {isSubmitted && isCorrectOption && (
-                              <span className="text-xs font-bold text-[#16A34A]">Correct Answer</span>
+                              <span className="text-xs font-bold text-[#16A34A] shrink-0">Correct Answer</span>
                             )}
                           </button>
                         );

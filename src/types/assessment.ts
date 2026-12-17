@@ -1,6 +1,6 @@
 export type AssessmentType = "mcq" | "coding" | "mixed";
 export type AssessmentStatus = "draft" | "active" | "expired" | "archived";
-export type QuestionType = "single_choice" | "multiple_choice" | "true_false";
+export type QuestionType = "single_choice" | "multiple_choice" | "true_false" | "theory";
 export type AttemptStatus = "in_progress" | "submitted" | "evaluated" | "expired";
 
 export interface Assessment {
@@ -36,6 +36,8 @@ export interface Question {
   assessment_id: string;
   type: QuestionType;
   text: string;
+  imageUrl?: string;
+  images?: string[];
   options: QuestionOption[];
   correct_answers: string[];
   marks: number;
@@ -48,6 +50,7 @@ export interface Question {
 export interface QuestionOption {
   id: string;
   text: string;
+  imageUrl?: string;
   is_correct?: boolean; // Only visible to admin/trainer
 }
 
@@ -98,6 +101,8 @@ export interface CreateQuestionInput {
   assessment_id: string;
   type: QuestionType;
   text: string;
+  imageUrl?: string;
+  images?: string[];
   options: Omit<QuestionOption, "is_correct">[];
   correct_answers: string[];
   marks: number;

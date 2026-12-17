@@ -1,4 +1,5 @@
 import { COMPILER_SUPPORTED_LANGUAGE_IDS, normalizeLanguageId } from "@/lib/compiler/coding-language-mode";
+import { normalizeQuestionImages, splitImageReferences } from "@/lib/utils";
 export type ColumnType = "string" | "number" | "boolean" | "enum" | "url" | "time" | "date";
 
 export interface ColumnDefinition {
@@ -24,6 +25,114 @@ export interface ModuleTemplateConfig {
   groupByField?: string;
   mapToPayload: (row: Record<string, any>, index: number) => any;
   mapGroupedPayload?: (grouped: { groupKey: string; rows: Record<string, any>[] }[], indexOffset?: number) => any[];
+}
+
+const OPTION_IMAGE_COLUMNS: ColumnDefinition[] = [
+  {
+    key: "optionAImage",
+    label: "Option A Image",
+    type: "string",
+    required: false,
+    description: "Optional image filename (matching ZIP) or public URL for Option A (PNG, JPG, JPEG, WebP)",
+    sampleValue: "",
+  },
+  {
+    key: "optionBImage",
+    label: "Option B Image",
+    type: "string",
+    required: false,
+    description: "Optional image filename (matching ZIP) or public URL for Option B (PNG, JPG, JPEG, WebP)",
+    sampleValue: "",
+  },
+  {
+    key: "optionCImage",
+    label: "Option C Image",
+    type: "string",
+    required: false,
+    description: "Optional image filename (matching ZIP) or public URL for Option C (PNG, JPG, JPEG, WebP)",
+    sampleValue: "",
+  },
+  {
+    key: "optionDImage",
+    label: "Option D Image",
+    type: "string",
+    required: false,
+    description: "Optional image filename (matching ZIP) or public URL for Option D (PNG, JPG, JPEG, WebP)",
+    sampleValue: "",
+  },
+];
+
+function extractQuestionImagesFromRow(row: Record<string, any>): string[] {
+  const combined = [
+    ...splitImageReferences(row.images),
+    ...splitImageReferences(row.imageUrl || row.image_url || row.questionImage || row.image),
+  ];
+  return normalizeQuestionImages(undefined, combined);
+}
+
+function buildSpreadsheetMcqOptions(
+  row: Record<string, any>,
+  rawCorrect: string,
+  correctParts: string[],
+  idMode: "numeric" | "string",
+  rowIdx: number
+) {
+  const defs = [
+    {
+      letter: "A",
+      numStr: "1",
+      numId: 1,
+      strId: `opt_a_${rowIdx}`,
+      textRaw: row.optionA ?? row.option_a ?? row.option_1 ?? row.option1,
+      imgRaw: row.optionAImage ?? row.option_a_image ?? row.option1Image ?? row.imageA,
+    },
+    {
+      letter: "B",
+      numStr: "2",
+      numId: 2,
+      strId: `opt_b_${rowIdx}`,
+      textRaw: row.optionB ?? row.option_b ?? row.option_2 ?? row.option2,
+      imgRaw: row.optionBImage ?? row.option_b_image ?? row.option2Image ?? row.imageB,
+    },
+    {
+      letter: "C",
+      numStr: "3",
+      numId: 3,
+      strId: `opt_c_${rowIdx}`,
+      textRaw: row.optionC ?? row.option_c ?? row.option_3 ?? row.option3,
+      imgRaw: row.optionCImage ?? row.option_c_image ?? row.option3Image ?? row.imageC,
+    },
+    {
+      letter: "D",
+      numStr: "4",
+      numId: 4,
+      strId: `opt_d_${rowIdx}`,
+      textRaw: row.optionD ?? row.option_d ?? row.option_4 ?? row.option4,
+      imgRaw: row.optionDImage ?? row.option_d_image ?? row.option4Image ?? row.imageD,
+    },
+  ];
+
+  return defs
+    .map((d) => {
+      const text = String(d.textRaw ?? "").trim();
+      const imageUrl = String(d.imgRaw ?? "").trim();
+      const isCorrect =
+        correctParts.includes(d.letter) ||
+        correctParts.includes(d.numStr) ||
+        rawCorrect === d.letter;
+      return {
+        id: idMode === "numeric" ? d.numId : d.strId,
+        text,
+        ...(imageUrl ? { imageUrl } : {}),
+        isCorrect,
+      };
+    })
+    .filter((o) => o.text !== "" || Boolean(o.imageUrl));
+}
+
+function isTheoryQuestionType(rawType: unknown): boolean {
+  const clean = String(rawType || "").toLowerCase().trim().replace(/[\s_-]+/g, "");
+  return clean === "theory" || clean === "descriptive" || clean === "subjective" || clean === "written";
 }
 
 export function resolvePublicTestCase(row: Record<string, any>, i: number): { input: string; output: string } | null {
@@ -2565,9 +2674,9 @@ export const TEMPLATE_CONFIGS: Record<string, ModuleTemplateConfig> = {
         label: "Question Type",
         type: "enum",
         required: true,
-        options: ["mcq", "Multiple Choice", "msq", "Multi-Select"],
+        options: ["mcq", "Multiple Choice", "msq", "Multi-Select", "theory", "Descriptive"],
         defaultValue: "mcq",
-        description: "Question type: 'mcq' (Single choice) or 'msq' (Multiple select)",
+        description: "Question type: 'mcq' (Single choice), 'msq' (Multiple select), or 'theory' (Descriptive)",
         sampleValue: "mcq",
       },
       {
@@ -2637,6 +2746,15 @@ export const TEMPLATE_CONFIGS: Record<string, ModuleTemplateConfig> = {
         description: "Detailed solution or explanation",
         sampleValue: "Let the number be x. 0.20 * x = 50 => x = 250.",
       },
+      {
+        key: "imageUrl",
+        label: "Question Image",
+        type: "string",
+        required: false,
+        description: "Optional image filename (matching ZIP) or public URL; separate multiple with commas (PNG, JPG, JPEG, WebP)",
+        sampleValue: "",
+      },
+      ...OPTION_IMAGE_COLUMNS,
     ],
     sampleRows: [
       {
@@ -2698,18 +2816,16 @@ export const TEMPLATE_CONFIGS: Record<string, ModuleTemplateConfig> = {
     ],
     mapToPayload: (row, idx) => {
       const rawQType = String(row.type || "mcq").toLowerCase().trim().replace(/[\s_-]+/g, "");
-      const isMsq = rawQType === "msq" || rawQType === "multipleselect" || rawQType === "multiselect" || rawQType === "multiple";
-      const qType = isMsq ? "msq" : "mcq";
+      const isTheory = isTheoryQuestionType(rawQType);
+      const isMsq = !isTheory && (rawQType === "msq" || rawQType === "multipleselect" || rawQType === "multiselect" || rawQType === "multiple");
+      const qType = isTheory ? "theory" : isMsq ? "msq" : "mcq";
       const secName = String(row.sectionName || row.section || "Multiple Choice Questions").trim();
       const rawCorrect = String(row.correctOption || "A").trim().toUpperCase();
       const correctParts = rawCorrect.split(/[,;\s]+/).map((s) => s.trim());
 
-      const options = [
-        { id: 1, text: String(row.optionA || "Option A").trim(), isCorrect: correctParts.includes("A") || correctParts.includes("1") || rawCorrect === "A" },
-        { id: 2, text: String(row.optionB || "Option B").trim(), isCorrect: correctParts.includes("B") || correctParts.includes("2") || rawCorrect === "B" },
-        { id: 3, text: String(row.optionC || "Option C").trim(), isCorrect: correctParts.includes("C") || correctParts.includes("3") || rawCorrect === "C" },
-        { id: 4, text: String(row.optionD || "Option D").trim(), isCorrect: correctParts.includes("D") || correctParts.includes("4") || rawCorrect === "D" },
-      ].filter((o) => o.text !== "");
+      const options = isTheory ? [] : buildSpreadsheetMcqOptions(row, rawCorrect, correctParts, "numeric", idx);
+      const images = extractQuestionImagesFromRow(row);
+      const imageUrl = images[0] || "";
 
       return {
         id: `q_bulk_${Date.now()}_${idx}`,
@@ -2721,7 +2837,9 @@ export const TEMPLATE_CONFIGS: Record<string, ModuleTemplateConfig> = {
         difficulty: row.difficulty || "Easy",
         problemStatement: String(row.description || row.problemStatement || row.title || "").trim(),
         description: String(row.description || row.problemStatement || "").trim(),
-        options,
+        ...(imageUrl ? { imageUrl } : {}),
+        ...(images.length > 0 ? { images } : {}),
+        ...(isTheory ? {} : { options }),
         explanation: String(row.explanation || "").trim(),
       };
     },
@@ -2731,17 +2849,15 @@ export const TEMPLATE_CONFIGS: Record<string, ModuleTemplateConfig> = {
         const rows = group.rows || [];
         const questions = rows.map((r, qIdx) => {
           const rawQType = String(r.type || "mcq").toLowerCase().trim().replace(/[\s_-]+/g, "");
-          const isMsq = rawQType === "msq" || rawQType === "multipleselect" || rawQType === "multiselect" || rawQType === "multiple";
-          const qType = isMsq ? "msq" : "mcq";
+          const isTheory = isTheoryQuestionType(rawQType);
+          const isMsq = !isTheory && (rawQType === "msq" || rawQType === "multipleselect" || rawQType === "multiselect" || rawQType === "multiple");
+          const qType = isTheory ? "theory" : isMsq ? "msq" : "mcq";
           const rawCorrect = String(r.correctOption || "A").trim().toUpperCase();
           const correctParts = rawCorrect.split(/[,;\s]+/).map((s) => s.trim());
 
-          const options = [
-            { id: 1, text: String(r.optionA || "Option A").trim(), isCorrect: correctParts.includes("A") || correctParts.includes("1") || rawCorrect === "A" },
-            { id: 2, text: String(r.optionB || "Option B").trim(), isCorrect: correctParts.includes("B") || correctParts.includes("2") || rawCorrect === "B" },
-            { id: 3, text: String(r.optionC || "Option C").trim(), isCorrect: correctParts.includes("C") || correctParts.includes("3") || rawCorrect === "C" },
-            { id: 4, text: String(r.optionD || "Option D").trim(), isCorrect: correctParts.includes("D") || correctParts.includes("4") || rawCorrect === "D" },
-          ].filter((o) => o.text !== "");
+          const options = isTheory ? [] : buildSpreadsheetMcqOptions(r, rawCorrect, correctParts, "numeric", qIdx);
+          const images = extractQuestionImagesFromRow(r);
+          const imageUrl = images[0] || "";
 
           return {
             id: `q_bulk_${Date.now()}_${gIdx}_${qIdx}`,
@@ -2753,7 +2869,9 @@ export const TEMPLATE_CONFIGS: Record<string, ModuleTemplateConfig> = {
             difficulty: r.difficulty || "Easy",
             problemStatement: String(r.description || r.problemStatement || r.title || "").trim(),
             description: String(r.description || r.problemStatement || "").trim(),
-            options,
+            ...(imageUrl ? { imageUrl } : {}),
+            ...(images.length > 0 ? { images } : {}),
+            ...(isTheory ? {} : { options }),
             explanation: String(r.explanation || "").trim(),
           };
         });
@@ -3243,9 +3361,9 @@ export const TEMPLATE_CONFIGS: Record<string, ModuleTemplateConfig> = {
         label: "Question Format",
         type: "enum",
         required: false,
-        options: ["Single Choice", "Multiple Choice"],
+        options: ["Single Choice", "Multiple Choice", "Theory"],
         defaultValue: "Single Choice",
-        description: "Specify whether this question has a single correct answer or multiple correct answers",
+        description: "Specify whether this question has a single correct answer, multiple correct answers, or descriptive theory response",
         sampleValue: "Single Choice",
       },
       {
@@ -3264,7 +3382,16 @@ export const TEMPLATE_CONFIGS: Record<string, ModuleTemplateConfig> = {
         defaultValue: 10,
         description: "Points awarded for answering correctly",
         sampleValue: 10,
-      }
+      },
+      {
+        key: "imageUrl",
+        label: "Question Image",
+        type: "string",
+        required: false,
+        description: "Optional image filename (matching ZIP) or public URL; separate multiple with commas (PNG, JPG, JPEG, WebP)",
+        sampleValue: "",
+      },
+      ...OPTION_IMAGE_COLUMNS,
     ],
     sampleRows: [
       {
@@ -3315,14 +3442,24 @@ export const TEMPLATE_CONFIGS: Record<string, ModuleTemplateConfig> = {
     mapToPayload: (row, idx) => {
       const rawCorrect = String(row.correctOption || row.correctAnswer || "A").trim().toUpperCase();
       const correctParts = rawCorrect.split(/[\s,+/]+/).map((s) => s.trim());
-      const isMultiple = correctParts.length > 1 || String(row.questionType || "").toLowerCase().includes("multi");
+      const isTheory = isTheoryQuestionType(row.questionType || row.type);
+      const isMultiple = !isTheory && (correctParts.length > 1 || String(row.questionType || "").toLowerCase().includes("multi"));
 
       const isACorrect = correctParts.includes("A") || correctParts.includes("1");
       const isBCorrect = correctParts.includes("B") || correctParts.includes("2");
       const isCCorrect = correctParts.includes("C") || correctParts.includes("3");
       const isDCorrect = correctParts.includes("D") || correctParts.includes("4");
 
-      const qText = String(row.questionText || row.question || row.title || `Question ${idx + 1}`).trim();
+      const images = extractQuestionImagesFromRow(row);
+      const imageUrl = images[0] || "";
+      const qText = String(row.questionText || row.question || row.title || (imageUrl ? "" : `Question ${idx + 1}`)).trim();
+      const opts = isTheory ? [] : buildSpreadsheetMcqOptions(row, rawCorrect, correctParts, "string", idx);
+      const optImgs = isTheory ? undefined : [
+        row.optionAImage || row.option_a_image || undefined,
+        row.optionBImage || row.option_b_image || undefined,
+        row.optionCImage || row.option_c_image || undefined,
+        row.optionDImage || row.option_d_image || undefined,
+      ];
 
       return {
         id: `quiz_q_${Date.now()}_${idx}`,
@@ -3330,14 +3467,13 @@ export const TEMPLATE_CONFIGS: Record<string, ModuleTemplateConfig> = {
         question: qText,
         title: `Question ${idx + 1}`,
         text: qText,
+        ...(imageUrl ? { imageUrl } : {}),
+        ...(images.length > 0 ? { images } : {}),
         allowMultiple: isMultiple,
-        type: isMultiple ? "multiple" : "single",
-        options: [
-          { id: `opt_a_${idx}`, text: String(row.optionA || "").trim(), isCorrect: isACorrect },
-          { id: `opt_b_${idx}`, text: String(row.optionB || "").trim(), isCorrect: isBCorrect },
-          { id: `opt_c_${idx}`, text: String(row.optionC || "").trim(), isCorrect: isCCorrect },
-          { id: `opt_d_${idx}`, text: String(row.optionD || "").trim(), isCorrect: isDCorrect }
-        ],
+        questionType: isTheory ? "theory" : isMultiple ? "msq" : "mcq",
+        type: isTheory ? "theory" : isMultiple ? "multiple" : "single",
+        options: opts,
+        ...(optImgs?.some(Boolean) ? { optionImages: optImgs } : {}),
         correctOption: rawCorrect,
         correctIndex: isBCorrect ? 1 : isCCorrect ? 2 : isDCorrect ? 3 : 0,
         correctIndexes: [
@@ -3948,9 +4084,9 @@ export function getMixedQuestionsTemplateConfig(options?: CodingTemplateOptions)
       label: "Question Type",
       type: "enum",
       required: true,
-      options: ["MCQ", "Multiple Choice", "MSQ", "Coding"],
+      options: ["MCQ", "Multiple Choice", "MSQ", "Theory", "Coding"],
       defaultValue: "MCQ",
-      description: "Specify whether this row is an 'MCQ' / 'Multiple Choice', 'MSQ', or 'Coding' challenge",
+      description: "Specify whether this row is an 'MCQ' / 'Multiple Choice', 'MSQ', 'Theory', or 'Coding' challenge",
       sampleValue: "MCQ",
     },
     {
@@ -4225,6 +4361,15 @@ export function getMixedQuestionsTemplateConfig(options?: CodingTemplateOptions)
       description: "Hidden evaluation testcase 5 expected output (Coding only)",
       sampleValue: "0 1",
     },
+    {
+      key: "imageUrl",
+      label: "Question Image",
+      type: "string",
+      required: false,
+      description: "Optional image filename (matching ZIP) or public URL for MCQ/MSQ/Theory; separate multiple with commas (PNG, JPG, JPEG, WebP)",
+      sampleValue: "",
+    },
+    ...OPTION_IMAGE_COLUMNS,
   ];
 
   const codingStarterSample = mode === "single"
@@ -4348,7 +4493,9 @@ export function getMixedQuestionsTemplateConfig(options?: CodingTemplateOptions)
       const cleanType = rawType.replace(/[\s_-]+/g, "");
       const hasMcqOptions = Boolean(row.optionA || row.optionB || row.option_1 || row.correctOption);
       const isCoding = cleanType === "coding" || cleanType === "code";
+      const isTheory = isTheoryQuestionType(cleanType);
       const isMcq = 
+        isTheory ||
         cleanType === "mcq" || 
         cleanType === "msq" || 
         cleanType.includes("choice") || 
@@ -4358,19 +4505,22 @@ export function getMixedQuestionsTemplateConfig(options?: CodingTemplateOptions)
       if (isMcq) {
         const rawCorrect = String(row.correctOption || row.correctAnswer || "A").trim().toUpperCase();
         const correctParts = rawCorrect.split(/[,;\s]+/).map(s => s.trim());
+        const images = extractQuestionImagesFromRow(row);
+        const imageUrl = images[0] || "";
+        const isMulti = !isTheory && (cleanType === "msq" || correctParts.length > 1 || cleanType.includes("multi"));
+        const opts = isTheory ? [] : buildSpreadsheetMcqOptions(row, rawCorrect, correctParts, "string", idx);
         return {
           questionCategory: "mcq",
+          questionType: isTheory ? "theory" : isMulti ? "msq" : "mcq",
+          allowMultiple: isMulti,
           id: `mcq_bulk_${Date.now()}_${idx}`,
-          questionText: String(row.title || row.questionText || row.question || `Question ${idx + 1}`).trim(),
+          questionText: String(row.title || row.questionText || row.question || (imageUrl ? "" : `Question ${idx + 1}`)).trim(),
+          ...(imageUrl ? { imageUrl } : {}),
+          ...(images.length > 0 ? { images } : {}),
           marks: Number(row.marks) || 10,
           difficulty: row.difficulty || "Easy",
           explanation: String(row.explanation || "").trim(),
-          options: [
-            { id: `opt_${Date.now()}_1_${idx}`, text: String(row.optionA || row.option_1 || "Option A").trim(), isCorrect: correctParts.includes("A") || correctParts.includes("1") || rawCorrect === "A" },
-            { id: `opt_${Date.now()}_2_${idx}`, text: String(row.optionB || row.option_2 || "Option B").trim(), isCorrect: correctParts.includes("B") || correctParts.includes("2") || rawCorrect === "B" },
-            { id: `opt_${Date.now()}_3_${idx}`, text: String(row.optionC || row.option_3 || "Option C").trim(), isCorrect: correctParts.includes("C") || correctParts.includes("3") || rawCorrect === "C" },
-            { id: `opt_${Date.now()}_4_${idx}`, text: String(row.optionD || row.option_4 || "Option D").trim(), isCorrect: correctParts.includes("D") || correctParts.includes("4") || rawCorrect === "D" },
-          ].filter(o => o.text !== ""),
+          options: opts,
         };
       }
 
@@ -4677,8 +4827,8 @@ export function getAssessmentQuestionsTemplateConfig(options?: CodingTemplateOpt
       label: "Question Type",
       type: "enum",
       required: true,
-      options: ["mcq", "Multiple Choice", "msq", "coding"],
-      description: "Type of question: mcq / Multiple Choice (Single choice), msq (Multiple select), or coding (Live execution)",
+      options: ["mcq", "Multiple Choice", "msq", "theory", "coding"],
+      description: "Type of question: mcq / Multiple Choice (Single choice), msq (Multiple select), theory (Descriptive), or coding (Live execution)",
       sampleValue: "mcq",
     },
     {
@@ -5093,6 +5243,15 @@ export function getAssessmentQuestionsTemplateConfig(options?: CodingTemplateOpt
       description: "Hidden evaluation 10 expected output",
       sampleValue: "400",
     },
+    {
+      key: "imageUrl",
+      label: "Question Image",
+      type: "string",
+      required: false,
+      description: "Optional image filename (matching ZIP) or public URL for MCQ/MSQ/Theory; separate multiple with commas (PNG, JPG, JPEG, WebP)",
+      sampleValue: "",
+    },
+    ...OPTION_IMAGE_COLUMNS,
   ];
 
   const sampleStarter = mode === "single"
@@ -5285,8 +5444,9 @@ export function getAssessmentQuestionsTemplateConfig(options?: CodingTemplateOpt
     const rawQType = String(row.type || "mcq").toLowerCase().trim();
     const cleanQType = rawQType.replace(/[\s_-]+/g, "");
     const isCoding = cleanQType === "coding" || cleanQType === "code" || cleanQType === "programming";
-    const isMsq = cleanQType === "msq" || cleanQType === "multipleselect" || cleanQType === "multiselect" || cleanQType === "multiple";
-    const qType = isCoding ? "coding" : isMsq ? "msq" : "mcq";
+    const isTheory = isTheoryQuestionType(cleanQType);
+    const isMsq = !isTheory && (cleanQType === "msq" || cleanQType === "multipleselect" || cleanQType === "multiselect" || cleanQType === "multiple");
+    const qType = isCoding ? "coding" : isTheory ? "theory" : isMsq ? "msq" : "mcq";
     let secName = String(row.sectionName || row.section || "").trim();
 
     if (isCoding) {
@@ -5295,20 +5455,15 @@ export function getAssessmentQuestionsTemplateConfig(options?: CodingTemplateOpt
       }
     } else {
       if (secName.toLowerCase().includes("code") || secName.toLowerCase().includes("programming") || !secName) {
-        secName = "Multiple Choice Questions";
+        secName = isTheory ? "Theory & Descriptive" : "Multiple Choice Questions";
       }
     }
 
-    const marks = Number(row.marks) || (qType === "coding" ? 10 : 2);
+    const marks = Number(row.marks) || (qType === "coding" ? 10 : isTheory ? 5 : 2);
     const rawCorrect = String(row.correctOption || "A").trim().toUpperCase();
     const correctParts = rawCorrect.split(/[,;\s]+/).map((s) => s.trim());
 
-    const options = [
-      { id: 1, text: String(row.optionA || "Option A").trim(), isCorrect: correctParts.includes("A") || correctParts.includes("1") || rawCorrect === "A" },
-      { id: 2, text: String(row.optionB || "Option B").trim(), isCorrect: correctParts.includes("B") || correctParts.includes("2") || rawCorrect === "B" },
-      { id: 3, text: String(row.optionC || "Option C").trim(), isCorrect: correctParts.includes("C") || correctParts.includes("3") || rawCorrect === "C" },
-      { id: 4, text: String(row.optionD || "Option D").trim(), isCorrect: correctParts.includes("D") || correctParts.includes("4") || rawCorrect === "D" },
-    ];
+    const options = isTheory || isCoding ? [] : buildSpreadsheetMcqOptions(row, rawCorrect, correctParts, "numeric", idx);
 
     const testCases: any[] = [];
     if (qType === "coding") {
@@ -5350,6 +5505,8 @@ export function getAssessmentQuestionsTemplateConfig(options?: CodingTemplateOpt
     }
 
     const codingScope = isCoding ? parseCodingLanguageScope(row) : null;
+    const images = !isCoding ? extractQuestionImagesFromRow(row) : [];
+    const imageUrl = images[0] || "";
 
     return {
       id: `q_bulk_${Date.now()}_${idx}`,
@@ -5361,7 +5518,9 @@ export function getAssessmentQuestionsTemplateConfig(options?: CodingTemplateOpt
       difficulty: row.difficulty || "Easy",
       problemStatement: String(row.description || row.problemStatement || row.prompt || row.title || "").trim(),
       description: String(row.description || row.problemStatement || row.prompt || "").trim(),
-      options: qType !== "coding" ? options : undefined,
+      ...(imageUrl ? { imageUrl } : {}),
+      ...(images.length > 0 ? { images } : {}),
+      options: qType !== "coding" && qType !== "theory" ? options : undefined,
       testCases: qType === "coding" ? (testCases.length > 0 ? testCases : undefined) : undefined,
       explanation: String(row.explanation || "").trim(),
       constraints: qType === "coding" ? String(row.constraints || "").trim() : undefined,
@@ -5402,18 +5561,14 @@ export function getAssessmentQuestionsTemplateConfig(options?: CodingTemplateOpt
         const rawQType = String(r.type || "mcq").toLowerCase().trim();
         const cleanQType = rawQType.replace(/[\s_-]+/g, "");
         const isCoding = cleanQType === "coding" || cleanQType === "code" || cleanQType === "programming";
-        const isMsq = cleanQType === "msq" || cleanQType === "multipleselect" || cleanQType === "multiselect" || cleanQType === "multiple";
-        const qType = isCoding ? "coding" : isMsq ? "msq" : "mcq";
-        const marks = Number(r.marks) || (qType === "coding" ? 10 : 2);
+        const isTheory = isTheoryQuestionType(cleanQType);
+        const isMsq = !isTheory && (cleanQType === "msq" || cleanQType === "multipleselect" || cleanQType === "multiselect" || cleanQType === "multiple");
+        const qType = isCoding ? "coding" : isTheory ? "theory" : isMsq ? "msq" : "mcq";
+        const marks = Number(r.marks) || (qType === "coding" ? 10 : isTheory ? 5 : 2);
         const rawCorrect = String(r.correctOption || "A").trim().toUpperCase();
         const correctParts = rawCorrect.split(/[,;\s]+/).map((s) => s.trim());
 
-        const options = [
-          { id: 1, text: String(r.optionA || "Option A").trim(), isCorrect: correctParts.includes("A") || correctParts.includes("1") || rawCorrect === "A" },
-          { id: 2, text: String(r.optionB || "Option B").trim(), isCorrect: correctParts.includes("B") || correctParts.includes("2") || rawCorrect === "B" },
-          { id: 3, text: String(r.optionC || "Option C").trim(), isCorrect: correctParts.includes("C") || correctParts.includes("3") || rawCorrect === "C" },
-          { id: 4, text: String(r.optionD || "Option D").trim(), isCorrect: correctParts.includes("D") || correctParts.includes("4") || rawCorrect === "D" },
-        ];
+        const options = isTheory || isCoding ? [] : buildSpreadsheetMcqOptions(r, rawCorrect, correctParts, "numeric", qIdx);
 
         const testCases: any[] = [];
         if (qType === "coding") {
@@ -5455,6 +5610,8 @@ export function getAssessmentQuestionsTemplateConfig(options?: CodingTemplateOpt
         }
 
         const codingScope = isCoding ? parseCodingLanguageScope(r) : null;
+        const images = !isCoding ? extractQuestionImagesFromRow(r) : [];
+        const imageUrl = images[0] || "";
 
         return {
           id: `q_bulk_${Date.now()}_${gIdx}_${qIdx}`,
@@ -5466,7 +5623,9 @@ export function getAssessmentQuestionsTemplateConfig(options?: CodingTemplateOpt
           difficulty: r.difficulty || "Easy",
           problemStatement: String(r.description || r.problemStatement || r.prompt || r.title || "").trim(),
           description: String(r.description || r.problemStatement || r.prompt || "").trim(),
-          options: qType !== "coding" ? options : undefined,
+          ...(imageUrl ? { imageUrl } : {}),
+          ...(images.length > 0 ? { images } : {}),
+          options: qType !== "coding" && qType !== "theory" ? options : undefined,
           testCases: qType === "coding" ? (testCases.length > 0 ? testCases : undefined) : undefined,
           explanation: String(r.explanation || "").trim(),
           constraints: qType === "coding" ? String(r.constraints || "").trim() : undefined,

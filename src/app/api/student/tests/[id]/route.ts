@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getErrorMessage } from "@/lib/utils";
+import { getErrorMessage, normalizeQuestionImages } from "@/lib/utils";
 import { getStudentBatchAccess, isContentVisibleToStudent } from "@/lib/auth/batch-access";
 import { dispatchLMSEvent } from "@/lib/notifications/dispatcher";
 import { isPracticeAssessment } from "@/lib/module-isolation";
@@ -100,16 +100,23 @@ export async function GET(
 
       const rawType = String(q.type || "").toLowerCase().replace(/[\s_-]+/g, "");
       const isExplicitCoding = rawType === "coding" || rawType === "code" || rawType === "programming";
+      const isExplicitTheory = rawType === "theory" || rawType === "descriptive" || rawType === "subjective" || rawType === "written";
       const isExplicitMsq = rawType === "msq" || rawType === "multipleselect" || rawType === "multiselect" || rawType === "multiple";
       const isExplicitMcq = rawType === "mcq" || rawType === "singlechoice" || rawType === "choice";
 
-      // If question has options text, it is an MCQ or MSQ
-      const hasOptions = optionsArray.length > 0 && optionsArray.some((opt: string) => opt.trim() !== "");
+      // If question has options text or image, it is an MCQ or MSQ
+      const hasOptions = (q.options || []).some((opt: any) =>
+        typeof opt === "string"
+          ? opt.trim() !== ""
+          : String(opt?.text || "").trim() !== "" || Boolean(opt?.imageUrl || opt?.image_url)
+      );
       const validTestCases = sanitizedTestCases.filter((tc: any) => String(tc.input || "").trim() !== "" || String(tc.output || "").trim() !== "");
 
-      let resolvedType: "coding" | "mcq" | "msq" = "mcq";
+      let resolvedType: "coding" | "mcq" | "msq" | "theory" = "mcq";
       if (isExplicitCoding) {
         resolvedType = "coding";
+      } else if (isExplicitTheory) {
+        resolvedType = "theory";
       } else if (isExplicitMsq) {
         resolvedType = "msq";
       } else if (isExplicitMcq) {
@@ -124,8 +131,10 @@ export async function GET(
 
       let resolvedSection = (q.section || q.sectionTitle || "").trim();
       if (!resolvedSection || resolvedSection.toLowerCase() === "mcq" || resolvedSection.toLowerCase() === "coding") {
-        resolvedSection = resolvedType === "coding" ? "Coding Challenges" : "Multiple Choice Questions";
+        resolvedSection = resolvedType === "coding" ? "Coding Challenges" : resolvedType === "theory" ? "Theory & Descriptive" : "Multiple Choice Questions";
       }
+
+      const qImages = resolvedType !== "coding" ? normalizeQuestionImages(q.imageUrl || q.image_url, q.images) : [];
 
       return {
         id: index + 1,
@@ -133,7 +142,9 @@ export async function GET(
         type: resolvedType,
         question: q.title || `Question ${index + 1}`,
         problemStatement: q.problemStatement || q.description || q.title || "",
-        marks: Number(q.marks) || (resolvedType === "coding" ? 10 : 1),
+        imageUrl: qImages[0] || undefined,
+        images: qImages.length > 0 ? qImages : undefined,
+        marks: Number(q.marks) || (resolvedType === "coding" ? 10 : resolvedType === "theory" ? 5 : 1),
         section: resolvedSection,
         difficulty: q.difficulty || "medium",
         language: resolvedType === "coding" ? (q.language || (typeof q.starterCode === "object" ? Object.keys(q.starterCode)[0] : "java")) : undefined,
@@ -141,14 +152,15 @@ export async function GET(
         outputFormat: resolvedType === "coding" ? (q.outputFormat || q.output_format || "") : undefined,
         constraints: resolvedType === "coding" ? (q.constraints || "") : undefined,
         explanation: "",
-        options: resolvedType === "coding"
+        options: resolvedType === "coding" || resolvedType === "theory"
           ? []
           : (optionsArray.length > 0 ? optionsArray : ["Option A", "Option B", "Option C", "Option D"]),
-        optionsList: resolvedType === "coding"
+        optionsList: resolvedType === "coding" || resolvedType === "theory"
           ? []
           : (q.options || []).map((opt: any, optIdx: number) => ({
               id: typeof opt === "object" && opt.id ? String(opt.id) : `opt_${optIdx + 1}`,
               text: typeof opt === "string" ? opt : opt.text || opt.title || "",
+              ...(typeof opt === "object" && (opt.imageUrl || opt.image_url) ? { imageUrl: opt.imageUrl || opt.image_url } : {}),
             })),
         testCases: resolvedType === "coding"
           ? (validTestCases.length > 0
@@ -288,12 +300,15 @@ export async function POST(
       if (studentAns === undefined || studentAns === null) return;
 
       const isMSQ = q.type === "msq" || q.type === "multiple_choice" || q.type === "both";
+      const isTheory = q.type === "theory" || q.type === "descriptive" || q.type === "subjective" || q.type === "written";
       const isCoding = q.type === "coding";
 
       if (isCoding) {
         if (typeof studentAns === "string" && studentAns.trim().length > 10) {
           calculatedScore += qMarks;
         }
+      } else if (isTheory) {
+        // Descriptive / theory responses are recorded in answers for manual/instructor review without changing MCQ auto-scoring
       } else if (isMSQ) {
         const correctIndexes = (q.options || [])
           .map((opt: any, i: number) => (typeof opt === "object" && Boolean(opt.isCorrect) ? i : -1))

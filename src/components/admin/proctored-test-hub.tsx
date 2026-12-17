@@ -90,7 +90,7 @@ import { PageHeader } from "@/components/layouts/page-header";
 import { VisibilitySelector } from "@/components/admin/visibility-selector";
 import { AutoSaveBadge } from "@/components/ui/auto-save-badge";
 import { AssessmentQuestionEditor } from "@/components/admin/assessment-question-editor";
-import { cn } from "@/lib/utils";
+import { cn, normalizeQuestionImages } from "@/lib/utils";
 
 const DEFAULT_STARTER_CODES: Record<string, string> = {
   java: `public class Main {
@@ -161,7 +161,7 @@ export interface ScheduledTest {
 export interface TestQuestion {
   id: string;
   title: string;
-  type: "coding" | "mcq" | "msq" | "both";
+  type: "coding" | "mcq" | "msq" | "both" | "theory";
   marks: number;
   section: string;
   difficulty?: "easy" | "medium" | "hard" | string;
@@ -173,13 +173,15 @@ export interface TestQuestion {
   templates?: Record<string, string>;
   problemStatement?: string;
   description?: string;
+  imageUrl?: string;
+  images?: string[];
   inputFormat?: string;
   outputFormat?: string;
   constraints?: string;
   explanation?: string;
   starterCode?: Record<string, string> | string;
   referenceCode?: Record<string, string> | string;
-  options?: Array<{ id: number; text: string; isCorrect: boolean }>;
+  options?: Array<{ id: number; text: string; imageUrl?: string; isCorrect: boolean }>;
   testCases?: Array<{ id: number; input: string; output: string; isHidden?: boolean }>;
 }
 
@@ -3538,9 +3540,19 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
                                       <span>
                                         {q.testCases?.length || 0} Test Cases ({q.testCases?.filter((t) => !t.isHidden).length || 0} Public)
                                       </span>
+                                    ) : q.type === "theory" ? (
+                                      <span>
+                                        Descriptive Response{(() => {
+                                          const imgCount = normalizeQuestionImages(q.imageUrl, q.images).length;
+                                          return imgCount > 0 ? ` • ${imgCount} Figure${imgCount > 1 ? "s" : ""} Attached` : "";
+                                        })()}
+                                      </span>
                                     ) : (
                                       <span>
-                                        {q.options?.length || 0} Options {q.options?.some((o) => o.isCorrect) && "• Answer Configured"}
+                                        {q.options?.length || 0} Options {q.options?.some((o) => o.isCorrect) && "• Answer Configured"}{(() => {
+                                          const imgCount = normalizeQuestionImages(q.imageUrl, q.images).length + (q.options?.filter((o) => o.imageUrl).length || 0);
+                                          return imgCount > 0 ? ` • ${imgCount} Diagram${imgCount > 1 ? "s" : ""}` : "";
+                                        })()}
                                       </span>
                                     )}
                                   </div>
@@ -3556,10 +3568,12 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
                                         ? "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800"
                                         : q.type === "msq"
                                         ? "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800"
+                                        : q.type === "theory"
+                                        ? "bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800"
                                         : "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800"
                                     )}
                                   >
-                                    {q.type === "coding" ? "Coding" : q.type === "msq" ? "MSQ" : "MCQ"}
+                                    {q.type === "coding" ? "Coding" : q.type === "msq" ? "MSQ" : q.type === "theory" ? "Theory" : "MCQ"}
                                   </Badge>
                                 </div>
 
@@ -3953,15 +3967,16 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
               const targetSec = bulkUploadTargetSection ? bulkUploadTargetSection.trim() : null;
 
               // Helper for normalizing question type
-              const normalizeQType = (raw: any, opts?: any[], tcs?: any[], rawItem?: any, sec?: string): "coding" | "mcq" | "msq" | "both" => {
+              const normalizeQType = (raw: any, opts?: any[], tcs?: any[], rawItem?: any, sec?: string): "coding" | "mcq" | "msq" | "both" | "theory" => {
                 const clean = String(raw || "").toLowerCase().replace(/[\s_-]+/g, "");
                 if (clean === "coding" || clean === "code" || clean === "programming") return "coding";
+                if (clean === "theory" || clean === "descriptive" || clean === "subjective" || clean === "written") return "theory";
                 if (clean === "msq" || clean === "multipleselect" || clean === "multiselect" || clean === "multiple") return "msq";
                 if (clean === "both" || clean === "mixed") return "both";
                 if (clean === "mcq" || clean === "multiplechoice" || clean === "singlechoice" || clean === "choice") return "mcq";
                 
-                // If question has MCQ options, it is an MCQ/MSQ
-                if (opts && Array.isArray(opts) && opts.length > 0 && opts.some((o: any) => String(o.text || "").trim() !== "")) {
+                // If question has MCQ options (text or image), it is an MCQ/MSQ
+                if (opts && Array.isArray(opts) && opts.length > 0 && opts.some((o: any) => String(o.text || "").trim() !== "" || Boolean(o.imageUrl))) {
                   const correctCount = opts.filter((o: any) => Boolean(o.isCorrect)).length;
                   return correctCount > 1 ? "msq" : "mcq";
                 }
@@ -3980,7 +3995,7 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
               };
 
               const mapSingleQuestion = (rawQ: any, fallbackSec: string, index: number): TestQuestion => {
-                // Build MCQ/MSQ options if raw row contains option columns
+                // Build MCQ/MSQ options if raw row contains option columns (preserving independent text & option imageUrl)
                 let structuredOptions = rawQ.options;
                 if (!structuredOptions || !Array.isArray(structuredOptions) || structuredOptions.length === 0) {
                   const rawCorrect = String(rawQ.correctOption || rawQ.correct_option || rawQ.correctAnswer || rawQ.correct_answer || rawQ.answer || "A").trim().toUpperCase();
@@ -3991,19 +4006,37 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
                   const optC = rawQ.optionC ?? rawQ.option_c ?? rawQ.option3 ?? rawQ.choiceC ?? rawQ.choice_c;
                   const optD = rawQ.optionD ?? rawQ.option_d ?? rawQ.option4 ?? rawQ.choiceD ?? rawQ.choice_d;
 
-                  if (optA !== undefined || optB !== undefined || optC !== undefined || optD !== undefined) {
+                  const optAImg = String(rawQ.optionAImage || rawQ.option_a_image || rawQ.option1Image || "").trim();
+                  const optBImg = String(rawQ.optionBImage || rawQ.option_b_image || rawQ.option2Image || "").trim();
+                  const optCImg = String(rawQ.optionCImage || rawQ.option_c_image || rawQ.option3Image || "").trim();
+                  const optDImg = String(rawQ.optionDImage || rawQ.option_d_image || rawQ.option4Image || "").trim();
+
+                  if (
+                    optA !== undefined || optB !== undefined || optC !== undefined || optD !== undefined ||
+                    optAImg || optBImg || optCImg || optDImg
+                  ) {
                     structuredOptions = [
-                      { id: 1, text: String(optA || "").trim(), isCorrect: correctParts.includes("A") || correctParts.includes("1") || rawCorrect === "A" },
-                      { id: 2, text: String(optB || "").trim(), isCorrect: correctParts.includes("B") || correctParts.includes("2") || rawCorrect === "B" },
-                      { id: 3, text: String(optC || "").trim(), isCorrect: correctParts.includes("C") || correctParts.includes("3") || rawCorrect === "C" },
-                      { id: 4, text: String(optD || "").trim(), isCorrect: correctParts.includes("D") || correctParts.includes("4") || rawCorrect === "D" },
-                    ].filter((o: any) => o.text !== "");
+                      { id: 1, text: String(optA || "").trim(), ...(optAImg ? { imageUrl: optAImg } : {}), isCorrect: correctParts.includes("A") || correctParts.includes("1") || rawCorrect === "A" },
+                      { id: 2, text: String(optB || "").trim(), ...(optBImg ? { imageUrl: optBImg } : {}), isCorrect: correctParts.includes("B") || correctParts.includes("2") || rawCorrect === "B" },
+                      { id: 3, text: String(optC || "").trim(), ...(optCImg ? { imageUrl: optCImg } : {}), isCorrect: correctParts.includes("C") || correctParts.includes("3") || rawCorrect === "C" },
+                      { id: 4, text: String(optD || "").trim(), ...(optDImg ? { imageUrl: optDImg } : {}), isCorrect: correctParts.includes("D") || correctParts.includes("4") || rawCorrect === "D" },
+                    ].filter((o: any) => o.text !== "" || Boolean(o.imageUrl));
                   }
+                } else {
+                  structuredOptions = structuredOptions.map((o: any, oIdx: number) => ({
+                    id: o.id ?? oIdx + 1,
+                    text: String(o.text ?? "").trim(),
+                    ...(o.imageUrl || o.image_url ? { imageUrl: String(o.imageUrl || o.image_url).trim() } : {}),
+                    isCorrect: Boolean(o.isCorrect),
+                  }));
                 }
 
                 const rawTcs = rawQ.testCases || rawQ.test_cases || [];
                 const validTcs = (rawTcs || []).filter((tc: any) => String(tc.input || "").trim() !== "" || String(tc.output || tc.expected_output || tc.expectedOutput || "").trim() !== "");
                 const qType = normalizeQType(rawQ.type || rawQ.questionType, structuredOptions, validTcs, rawQ, rawQ.section);
+                const mergedImages = qType !== "coding"
+                  ? normalizeQuestionImages(rawQ.imageUrl || rawQ.image_url, rawQ.images)
+                  : [];
 
                 // Smart section resolution: Don't force MCQs into a coding section and coding into MCQ section
                 let assignedSec = (rawQ.section ? String(rawQ.section).trim() : null);
@@ -4055,13 +4088,15 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
                   templates: qType === "coding" ? rawQ.templates : undefined,
                   problemStatement,
                   description: (rawQ.description || problemStatement).trim(),
+                  imageUrl: mergedImages[0] || undefined,
+                  images: mergedImages.length > 0 ? mergedImages : undefined,
                   inputFormat: qType === "coding" ? (rawQ.inputFormat || rawQ.input_format || "").trim() : undefined,
                   outputFormat: qType === "coding" ? (rawQ.outputFormat || rawQ.output_format || "").trim() : undefined,
                   constraints: qType === "coding" ? (rawQ.constraints || "").trim() : undefined,
                   explanation: (rawQ.explanation || "").trim(),
                   starterCode: qType === "coding" ? (rawQ.starterCode || rawQ.starter_code || rawQ.templates || { java: DEFAULT_STARTER_CODES.java || "// Java" }) : undefined,
                   referenceCode: qType === "coding" ? (rawQ.referenceCode || { java: "" }) : undefined,
-                  options: qType !== "coding" ? (structuredOptions || []) : undefined,
+                  options: qType !== "coding" && qType !== "theory" ? (structuredOptions || []) : undefined,
                   testCases: qType === "coding"
                     ? (formattedTestCases.length > 0
                         ? formattedTestCases

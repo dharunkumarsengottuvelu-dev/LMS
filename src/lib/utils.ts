@@ -287,4 +287,333 @@ export function getTopicThumbnail(title?: string, category?: string, customThumb
   return "https://images.unsplash.com/photo-1515879218367-8466d910aaa4?w=800&auto=format&fit=crop&q=80";
 }
 
+export const QUESTION_IMAGE_ALLOWED_EXTENSIONS = ["png", "jpg", "jpeg", "webp"] as const;
+export const QUESTION_IMAGE_ALLOWED_MIME_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/webp",
+] as const;
+export const QUESTION_IMAGE_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+
+export function getImageExtension(filenameOrPath: string): string {
+  const withoutQuery = String(filenameOrPath || "").split("?")[0] ?? "";
+  const clean = (withoutQuery.split("#")[0] ?? "").trim();
+  const lastDot = clean.lastIndexOf(".");
+  if (lastDot === -1) return "";
+  return clean.slice(lastDot + 1).toLowerCase();
+}
+
+export function normalizeImageFilename(input: string): string {
+  const withoutQuery = String(input || "").split("?")[0] ?? "";
+  const clean = (withoutQuery.split("#")[0] ?? "").trim().replace(/\\/g, "/");
+  const segments = clean.split("/").filter(Boolean);
+  return (segments[segments.length - 1] || clean).toLowerCase();
+}
+
+export function hasValidQuestionImageExtension(filenameOrUrl: string): boolean {
+  const ext = getImageExtension(filenameOrUrl);
+  return (QUESTION_IMAGE_ALLOWED_EXTENSIONS as readonly string[]).includes(ext);
+}
+
+export function isHttpImageReference(value: string): boolean {
+  const trimmed = String(value || "").trim();
+  return /^https?:\/\//i.test(trimmed) || trimmed.startsWith("/supabase-api/");
+}
+
+export function isValidQuestionImageUrl(value: string): boolean {
+  const trimmed = String(value || "").trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/supabase-api/storage/v1/object/public/")) {
+    return hasValidQuestionImageExtension(trimmed);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    if (parsed.pathname.includes("/storage/v1/object/public/")) {
+      return hasValidQuestionImageExtension(parsed.pathname) || parsed.pathname.length > 10;
+    }
+    return hasValidQuestionImageExtension(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+export function validateQuestionImageFile(file: {
+  name?: string;
+  type?: string;
+  size?: number;
+}): { valid: boolean; error?: string } {
+  const name = String(file?.name || "").trim();
+  const type = String(file?.type || "").toLowerCase().trim();
+  const size = typeof file?.size === "number" ? file.size : 0;
+
+  if (!name && !type) {
+    return { valid: false, error: "Invalid image file." };
+  }
+  const hasValidExt = name ? hasValidQuestionImageExtension(name) : false;
+  const hasValidMime = type ? (QUESTION_IMAGE_ALLOWED_MIME_TYPES as readonly string[]).includes(type) : false;
+
+  if (!hasValidExt && !hasValidMime) {
+    return {
+      valid: false,
+      error: "Unsupported image format. Allowed formats: PNG, JPG, JPEG, WebP.",
+    };
+  }
+  if (name && !hasValidExt) {
+    return {
+      valid: false,
+      error: `Unsupported extension for "${name}". Allowed: PNG, JPG, JPEG, WebP.`,
+    };
+  }
+  if (size <= 0) {
+    return { valid: false, error: "Image file is empty." };
+  }
+  if (size > QUESTION_IMAGE_MAX_BYTES) {
+    return {
+      valid: false,
+      error: `Image exceeds the 5 MB size limit (${formatBytes(size)}).`,
+    };
+  }
+  return { valid: true };
+}
+
+/**
+ * Resolves a stored question image URL for resilient browser rendering.
+ * Routes Supabase Storage public URLs through same-origin /supabase-api proxy when available.
+ */
+export function resolveQuestionImageUrl(url?: string | null): string | undefined {
+  const trimmed = String(url || "").trim();
+  if (!trimmed) return undefined;
+  const marker = "/storage/v1/object/public/";
+  const idx = trimmed.indexOf(marker);
+  if (idx !== -1 && (trimmed.includes(".supabase.co") || trimmed.startsWith("http"))) {
+    return `/supabase-api${trimmed.slice(idx)}`;
+  }
+  return trimmed;
+}
+
+export async function uploadQuestionImageFile(file: File): Promise<string> {
+  const validation = validateQuestionImageFile(file);
+  if (!validation.valid) {
+    throw new Error(validation.error || "Invalid image file.");
+  }
+  const formData = new FormData();
+  formData.append("file", file);
+  const res = await fetch("/api/admin/questions/image", {
+    method: "POST",
+    body: formData,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || "Failed to upload question image.");
+  }
+  if (!data.url) {
+    throw new Error("Image upload did not return a valid URL.");
+  }
+  return String(data.url);
+}
+
+export interface ZipImageExtractionResult {
+  filesByName: Map<string, File>;
+  duplicateNames: string[];
+  skippedInvalidFiles: Array<{ name: string; reason: string }>;
+  totalEntries: number;
+}
+
+function getMimeFromExt(ext: string): string {
+  if (ext === "png") return "image/png";
+  if (ext === "webp") return "image/webp";
+  return "image/jpeg";
+}
+
+/**
+ * Extracts PNG/JPG/JPEG/WebP files from a browser-uploaded .zip archive
+ * using native DecompressionStream (Store & Deflate methods) with zero external runtime dependencies.
+ */
+export async function extractImageFilesFromZip(zipFile: File): Promise<ZipImageExtractionResult> {
+  const buffer = await zipFile.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const view = new DataView(buffer);
+
+  // Locate End of Central Directory (EOCD) signature 0x06054b50
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, bytes.length - 65558);
+  for (let i = bytes.length - 22; i >= minOffset; i--) {
+    if (
+      bytes[i] === 0x50 &&
+      bytes[i + 1] === 0x4b &&
+      bytes[i + 2] === 0x05 &&
+      bytes[i + 3] === 0x06
+    ) {
+      eocdOffset = i;
+      break;
+    }
+  }
+
+  if (eocdOffset === -1) {
+    throw new Error("Invalid ZIP file: central directory record not found.");
+  }
+
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  let cdOffset = view.getUint32(eocdOffset + 16, true);
+
+  const filesByName = new Map<string, File>();
+  const duplicateSet = new Set<string>();
+  const skippedInvalidFiles: Array<{ name: string; reason: string }> = [];
+  const decoder = new TextDecoder("utf-8");
+
+  for (let idx = 0; idx < totalEntries && cdOffset + 46 <= bytes.length; idx++) {
+    if (
+      bytes[cdOffset] !== 0x50 ||
+      bytes[cdOffset + 1] !== 0x4b ||
+      bytes[cdOffset + 2] !== 0x01 ||
+      bytes[cdOffset + 3] !== 0x02
+    ) {
+      break;
+    }
+
+    const compressionMethod = view.getUint16(cdOffset + 10, true);
+    const compressedSize = view.getUint32(cdOffset + 20, true);
+    const nameLen = view.getUint16(cdOffset + 28, true);
+    const extraLen = view.getUint16(cdOffset + 30, true);
+    const commentLen = view.getUint16(cdOffset + 32, true);
+    const localHeaderOffset = view.getUint32(cdOffset + 42, true);
+
+    const entryPath = decoder.decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen));
+    cdOffset += 46 + nameLen + extraLen + commentLen;
+
+    if (
+      !entryPath ||
+      entryPath.endsWith("/") ||
+      entryPath.startsWith("__MACOSX/") ||
+      entryPath.includes("/__MACOSX/")
+    ) {
+      continue;
+    }
+
+    const baseName = normalizeImageFilename(entryPath);
+    if (!baseName || baseName.startsWith("._")) continue;
+
+    if (!hasValidQuestionImageExtension(baseName)) {
+      skippedInvalidFiles.push({
+        name: entryPath,
+        reason: "Unsupported format (only PNG, JPG, JPEG, WebP supported)",
+      });
+      continue;
+    }
+
+    if (filesByName.has(baseName)) {
+      duplicateSet.add(baseName);
+    }
+
+    if (
+      localHeaderOffset + 30 > bytes.length ||
+      bytes[localHeaderOffset] !== 0x50 ||
+      bytes[localHeaderOffset + 1] !== 0x4b ||
+      bytes[localHeaderOffset + 2] !== 0x03 ||
+      bytes[localHeaderOffset + 3] !== 0x04
+    ) {
+      skippedInvalidFiles.push({ name: entryPath, reason: "Corrupted ZIP local header" });
+      continue;
+    }
+
+    const localNameLen = view.getUint16(localHeaderOffset + 26, true);
+    const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const compressedSlice = bytes.subarray(dataStart, dataStart + compressedSize);
+
+    let fileBytes: Uint8Array;
+    try {
+      if (compressionMethod === 0) {
+        fileBytes = compressedSlice;
+      } else if (compressionMethod === 8) {
+        if (typeof DecompressionStream === "undefined") {
+          throw new Error("Browser does not support deflate decompression.");
+        }
+        const ds = new DecompressionStream("deflate-raw");
+        const outPromise = new Response(ds.readable).arrayBuffer();
+        const writer = ds.writable.getWriter();
+        await writer.write(new Uint8Array(compressedSlice));
+        await writer.close();
+        fileBytes = new Uint8Array(await outPromise);
+      } else {
+        skippedInvalidFiles.push({
+          name: entryPath,
+          reason: `Unsupported ZIP compression method (${compressionMethod})`,
+        });
+        continue;
+      }
+    } catch (err: unknown) {
+      skippedInvalidFiles.push({
+        name: entryPath,
+        reason: err instanceof Error ? err.message : "Failed to decompress entry",
+      });
+      continue;
+    }
+
+    const ext = getImageExtension(baseName);
+    const extractedFile = new File([new Uint8Array(fileBytes)], baseName, {
+      type: getMimeFromExt(ext),
+    });
+    const validation = validateQuestionImageFile(extractedFile);
+    if (!validation.valid) {
+      skippedInvalidFiles.push({
+        name: entryPath,
+        reason: validation.error || "Invalid image file",
+      });
+      continue;
+    }
+
+    filesByName.set(baseName, extractedFile);
+  }
+
+  return {
+    filesByName,
+    duplicateNames: Array.from(duplicateSet),
+    skippedInvalidFiles,
+    totalEntries,
+  };
+}
+
+/**
+ * Splits a cell containing one or multiple image references (URLs or filenames separated by comma, semicolon, pipe, or newline).
+ */
+export function splitImageReferences(raw?: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => String(item || "").trim()).filter(Boolean);
+  }
+  const str = String(raw || "").trim();
+  if (!str) return [];
+  return str
+    .split(/[\r\n,;|]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Normalizes single `imageUrl` and/or `images[]` arrays into a deduplicated ordered array without dropping legacy fields.
+ */
+export function normalizeQuestionImages(
+  imageUrl?: string | null,
+  images?: unknown
+): string[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+
+  const pushUnique = (candidate?: string | null) => {
+    const trimmed = String(candidate || "").trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    ordered.push(trimmed);
+  };
+
+  if (Array.isArray(images)) {
+    images.forEach((item) => pushUnique(typeof item === "string" ? item : ""));
+  }
+  pushUnique(imageUrl);
+
+  return ordered;
+}
+
 export { extractExamplesAndCleanDescription, type ProblemExampleCase } from "@/lib/compiler/example-extractor";

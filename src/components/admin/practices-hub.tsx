@@ -19,7 +19,8 @@ import { PageHeader } from "@/components/layouts/page-header";
 import { createPortal } from "react-dom";
 import { createClient } from "@/lib/supabase/client";
 import { CodingProblemsService } from "@/services/coding-problems.service";
-import { cn, formatCleanProblemTitle } from "@/lib/utils";
+import { cn, formatCleanProblemTitle, normalizeQuestionImages } from "@/lib/utils";
+import { QuestionImagePreview, QuestionImageUploader, QuestionMultiImageUploader } from "@/components/quiz/question-image";
 
 const CodingProblemCreator = dynamic(
   () => import("@/components/admin/coding-problem-creator").then((m) => m.CodingProblemCreator),
@@ -102,12 +103,16 @@ import {
 export interface MCQOption {
   id: string;
   text: string;
+  imageUrl?: string;
   isCorrect: boolean;
 }
 
 export interface MCQQuestion {
   id: string;
   questionText: string;
+  imageUrl?: string;
+  images?: string[];
+  questionType?: "mcq" | "msq" | "theory";
   marks?: number;
   options: MCQOption[];
   explanation?: string;
@@ -2455,16 +2460,25 @@ export function PracticesHub({ role = "admin" }: { role?: "admin" | "trainer" })
         (item.options && Array.isArray(item.options) && item.options.length > 0 && !item.test_cases && !item.testCases && !item.starter_code && !item.starterCode);
 
       if (isMcq) {
+        const rawQType = String(item.questionType || item.type || "").toLowerCase().trim();
+        const isTheory = rawQType === "theory" || rawQType === "descriptive" || rawQType === "subjective" || rawQType === "written";
         let opts = item.options;
         const rawCorrect = String(item.correctOption || item.correctAnswer || "A").trim().toUpperCase();
         const correctParts = rawCorrect.split(/[\s,+/]+/).map((s) => s.trim()).filter(Boolean);
-        let isMultiple = Boolean(item.allowMultiple) || correctParts.length > 1 || String(item.questionType || "").toLowerCase().includes("multi");
+        let isMultiple = !isTheory && (Boolean(item.allowMultiple) || correctParts.length > 1 || rawQType.includes("multi") || rawQType === "msq");
 
-        if (!Array.isArray(opts) || opts.length === 0) {
-          const opt1 = { id: `opt_${Date.now()}_1_${idx}`, text: item.optionA || item.option_1 || "Option A", isCorrect: false };
-          const opt2 = { id: `opt_${Date.now()}_2_${idx}`, text: item.optionB || item.option_2 || "Option B", isCorrect: false };
-          const opt3 = { id: `opt_${Date.now()}_3_${idx}`, text: item.optionC || item.option_3 || "Option C", isCorrect: false };
-          const opt4 = { id: `opt_${Date.now()}_4_${idx}`, text: item.optionD || item.option_4 || "Option D", isCorrect: false };
+        if (isTheory) {
+          opts = [];
+        } else if (!Array.isArray(opts) || opts.length === 0) {
+          const opt1Img = String(item.optionAImage || item.option_a_image || "").trim();
+          const opt2Img = String(item.optionBImage || item.option_b_image || "").trim();
+          const opt3Img = String(item.optionCImage || item.option_c_image || "").trim();
+          const opt4Img = String(item.optionDImage || item.option_d_image || "").trim();
+
+          const opt1 = { id: `opt_${Date.now()}_1_${idx}`, text: String(item.optionA ?? item.option_1 ?? (opt1Img ? "" : "Option A")).trim(), ...(opt1Img ? { imageUrl: opt1Img } : {}), isCorrect: false };
+          const opt2 = { id: `opt_${Date.now()}_2_${idx}`, text: String(item.optionB ?? item.option_2 ?? (opt2Img ? "" : "Option B")).trim(), ...(opt2Img ? { imageUrl: opt2Img } : {}), isCorrect: false };
+          const opt3 = { id: `opt_${Date.now()}_3_${idx}`, text: String(item.optionC ?? item.option_3 ?? (opt3Img ? "" : "Option C")).trim(), ...(opt3Img ? { imageUrl: opt3Img } : {}), isCorrect: false };
+          const opt4 = { id: `opt_${Date.now()}_4_${idx}`, text: String(item.optionD ?? item.option_4 ?? (opt4Img ? "" : "Option D")).trim(), ...(opt4Img ? { imageUrl: opt4Img } : {}), isCorrect: false };
 
           if (correctParts.includes("A") || correctParts.includes("1")) opt1.isCorrect = true;
           if (correctParts.includes("B") || correctParts.includes("2")) opt2.isCorrect = true;
@@ -2475,17 +2489,27 @@ export function PracticesHub({ role = "admin" }: { role?: "admin" | "trainer" })
           if (!opt1.isCorrect && !opt2.isCorrect && !opt3.isCorrect && !opt4.isCorrect) {
             opt1.isCorrect = true;
           }
-          opts = [opt1, opt2, opt3, opt4];
+          opts = [opt1, opt2, opt3, opt4].filter((o) => o.text !== "" || Boolean(o.imageUrl));
         } else {
+          opts = opts.map((o: any, oIdx: number) => ({
+            id: o.id || `opt_${Date.now()}_${oIdx}_${idx}`,
+            text: String(o.text ?? "").trim(),
+            ...(o.imageUrl || o.image_url ? { imageUrl: String(o.imageUrl || o.image_url).trim() } : {}),
+            isCorrect: Boolean(o.isCorrect),
+          }));
           const correctCount = opts.filter((o: any) => o.isCorrect).length;
           if (correctCount > 1) {
             isMultiple = true;
           }
         }
 
+        const qImgs = normalizeQuestionImages(item.imageUrl || item.image_url, item.images);
         const newMcq: MCQQuestion = {
           id: item.id || `mcq_${Date.now()}_${idx}`,
-          questionText: String(item.questionText || item.question || item.title || `Question ${idx + 1}`).trim(),
+          questionText: String(item.questionText || item.question || item.title || (qImgs.length > 0 ? "" : `Question ${idx + 1}`)).trim(),
+          imageUrl: qImgs[0] || undefined,
+          images: qImgs.length > 0 ? qImgs : undefined,
+          questionType: isTheory ? "theory" : isMultiple ? "msq" : "mcq",
           marks: Number(item.marks || item.points || item.totalMarks) || 10,
           options: opts,
           explanation: String(item.explanation || "").trim(),
@@ -3794,8 +3818,32 @@ export function PracticesHub({ role = "admin" }: { role?: "admin" | "trainer" })
                         <span className="text-xs font-bold text-slate-800 dark:text-zinc-200">
                           Question #{qIdx + 1}
                         </span>
-                        <div className="flex items-center gap-3">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <label className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-zinc-300 font-semibold cursor-pointer select-none bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 px-2.5 py-1 rounded-lg">
+                            <input
+                              type="checkbox"
+                              checked={q.questionType === "theory"}
+                              onChange={(e) => {
+                                const isTheory = e.target.checked;
+                                setMcqList(
+                                  mcqList.map((item) =>
+                                    item.id === q.id
+                                      ? {
+                                          ...item,
+                                          questionType: isTheory ? "theory" : item.allowMultiple ? "msq" : "mcq",
+                                          allowMultiple: isTheory ? false : item.allowMultiple,
+                                        }
+                                      : item
+                                  )
+                                );
+                              }}
+                              className="w-3.5 h-3.5 rounded cursor-pointer accent-teal-600"
+                            />
+                            <span>Theory / Descriptive</span>
+                          </label>
+
                           {/* Extra Option for Multiple Answer Question */}
+                          {q.questionType !== "theory" && (
                           <label className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-zinc-300 font-semibold cursor-pointer select-none bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 px-2.5 py-1 rounded-lg">
                             <input
                               type="checkbox"
@@ -3807,6 +3855,7 @@ export function PracticesHub({ role = "admin" }: { role?: "admin" | "trainer" })
                                     if (item.id !== q.id) return item;
                                     return {
                                       ...item,
+                                      questionType: isMultiple ? "msq" : "mcq",
                                       allowMultiple: isMultiple,
                                       options: isMultiple
                                         ? item.options
@@ -3828,6 +3877,7 @@ export function PracticesHub({ role = "admin" }: { role?: "admin" | "trainer" })
                             />
                             <span>Multiple Answers</span>
                           </label>
+                          )}
 
                           <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-zinc-400">
                             <span className="font-semibold text-slate-700 dark:text-zinc-300">Weight / Score Points:</span>
@@ -3865,6 +3915,32 @@ export function PracticesHub({ role = "admin" }: { role?: "admin" | "trainer" })
                         rows={2}
                       />
 
+                      <div className="p-3 rounded-xl bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800">
+                        <QuestionMultiImageUploader
+                          imageUrl={q.imageUrl}
+                          images={q.images}
+                          onChange={(nextImgs) => {
+                            setMcqList(
+                              mcqList.map((item) =>
+                                item.id === q.id
+                                  ? {
+                                      ...item,
+                                      images: nextImgs.length > 0 ? nextImgs : undefined,
+                                      imageUrl: nextImgs[0] || undefined,
+                                    }
+                                  : item
+                              )
+                            );
+                          }}
+                          compact
+                        />
+                      </div>
+
+                      {q.questionType === "theory" ? (
+                        <div className="p-3 rounded-xl bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-[11px] text-slate-600 dark:text-zinc-400">
+                          Descriptive / Theory Question: students will answer using a written text editor alongside any attached diagrams above.
+                        </div>
+                      ) : (
                       <div className="space-y-2 pt-1">
                         <div className="flex items-center justify-between">
                           <span className="text-[11px] font-bold text-slate-600 dark:text-zinc-400">
@@ -3893,95 +3969,117 @@ export function PracticesHub({ role = "admin" }: { role?: "admin" | "trainer" })
                         </div>
 
                         {q.options.map((opt, optIdx) => (
-                          <div key={opt.id} className="flex items-center gap-2">
-                            {q.allowMultiple ? (
-                              <input
-                                type="checkbox"
-                                checked={opt.isCorrect}
-                                onChange={() => {
+                          <div key={opt.id} className="p-2.5 rounded-lg border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-950/60 space-y-2">
+                            <div className="flex items-center gap-2">
+                              {q.allowMultiple ? (
+                                <input
+                                  type="checkbox"
+                                  checked={opt.isCorrect}
+                                  onChange={() => {
+                                    setMcqList(
+                                      mcqList.map((item) => {
+                                        if (item.id !== q.id) return item;
+                                        return {
+                                          ...item,
+                                          options: item.options.map((o) =>
+                                            o.id === opt.id ? { ...o, isCorrect: !o.isCorrect } : o
+                                          ),
+                                        };
+                                      })
+                                    );
+                                  }}
+                                  className="w-4 h-4 cursor-pointer accent-purple-600 rounded"
+                                  title="Toggle correct answer"
+                                />
+                              ) : (
+                                <input
+                                  type="radio"
+                                  name={`correct_${q.id}`}
+                                  checked={opt.isCorrect}
+                                  onChange={() => {
+                                    setMcqList(
+                                      mcqList.map((item) => {
+                                        if (item.id !== q.id) return item;
+                                        return {
+                                          ...item,
+                                          options: item.options.map((o) => ({
+                                            ...o,
+                                            isCorrect: o.id === opt.id,
+                                          })),
+                                        };
+                                      })
+                                    );
+                                  }}
+                                  className="w-4 h-4 cursor-pointer accent-purple-600"
+                                  title="Mark as correct answer"
+                                />
+                              )}
+                              <Input
+                                placeholder={`Option ${optIdx + 1} text (optional if using image)`}
+                                value={opt.text}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setMcqList(
+                                    mcqList.map((item) => {
+                                      if (item.id !== q.id) return item;
+                                      return {
+                                        ...item,
+                                        options: item.options.map((o) => (o.id === opt.id ? { ...o, text: val } : o)),
+                                      };
+                                    })
+                                  );
+                                }}
+                                className="h-8 text-xs bg-white dark:bg-zinc-950 border-slate-200 dark:border-zinc-800 flex-1"
+                              />
+                              {opt.isCorrect && (
+                                <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800 shrink-0">
+                                  Correct Answer
+                                </span>
+                              )}
+                              {q.options.length > 2 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setMcqList(
+                                      mcqList.map((item) => {
+                                        if (item.id !== q.id) return item;
+                                        return {
+                                          ...item,
+                                          options: item.options.filter((o) => o.id !== opt.id),
+                                        };
+                                      })
+                                    );
+                                  }}
+                                  className="text-slate-400 hover:text-red-500 p-1 cursor-pointer transition-colors"
+                                  title="Remove this option"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                            <div className="pl-6">
+                              <QuestionImageUploader
+                                optionMode
+                                imageUrl={opt.imageUrl}
+                                onChange={(url) => {
                                   setMcqList(
                                     mcqList.map((item) => {
                                       if (item.id !== q.id) return item;
                                       return {
                                         ...item,
                                         options: item.options.map((o) =>
-                                          o.id === opt.id ? { ...o, isCorrect: !o.isCorrect } : o
+                                          o.id === opt.id ? { ...o, imageUrl: url } : o
                                         ),
                                       };
                                     })
                                   );
                                 }}
-                                className="w-4 h-4 cursor-pointer accent-purple-600 rounded"
-                                title="Toggle correct answer"
                               />
-                            ) : (
-                              <input
-                                type="radio"
-                                name={`correct_${q.id}`}
-                                checked={opt.isCorrect}
-                                onChange={() => {
-                                  setMcqList(
-                                    mcqList.map((item) => {
-                                      if (item.id !== q.id) return item;
-                                      return {
-                                        ...item,
-                                        options: item.options.map((o) => ({
-                                          ...o,
-                                          isCorrect: o.id === opt.id,
-                                        })),
-                                      };
-                                    })
-                                  );
-                                }}
-                                className="w-4 h-4 cursor-pointer accent-purple-600"
-                                title="Mark as correct answer"
-                              />
-                            )}
-                            <Input
-                              placeholder={`Option ${optIdx + 1}`}
-                              value={opt.text}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setMcqList(
-                                  mcqList.map((item) => {
-                                    if (item.id !== q.id) return item;
-                                    return {
-                                      ...item,
-                                      options: item.options.map((o) => (o.id === opt.id ? { ...o, text: val } : o)),
-                                    };
-                                  })
-                                );
-                              }}
-                              className="h-8 text-xs bg-white dark:bg-zinc-950 border-slate-200 dark:border-zinc-800 flex-1"
-                            />
-                            {opt.isCorrect && (
-                              <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800 shrink-0">
-                                Correct Answer
-                              </span>
-                            )}
-                            {q.options.length > 2 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setMcqList(
-                                    mcqList.map((item) => {
-                                      if (item.id !== q.id) return item;
-                                      return {
-                                        ...item,
-                                        options: item.options.filter((o) => o.id !== opt.id),
-                                      };
-                                    })
-                                  );
-                                }}
-                                className="text-slate-400 hover:text-red-500 p-1 cursor-pointer transition-colors"
-                                title="Remove this option"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            )}
+                            </div>
                           </div>
                         ))}
                       </div>
+                      )}
 
                       <div className="pt-2 border-t border-slate-200/60 dark:border-zinc-800/60 space-y-1">
                         <label className="text-[11px] font-semibold text-slate-500">
@@ -6446,28 +6544,52 @@ export function PracticesHub({ role = "admin" }: { role?: "admin" | "trainer" })
                             </div>
 
                             <p className="text-xs font-medium text-slate-900 dark:text-white leading-relaxed">
-                              {q.questionText || "(No question statement provided)"}
+                              {q.questionText || ((q.imageUrl || (q.images && q.images.length > 0)) ? "(Image-based question)" : "(No question statement provided)")}
                             </p>
 
+                            {(q.imageUrl || (q.images && q.images.length > 0)) && (
+                              <QuestionImagePreview
+                                src={q.imageUrl}
+                                images={q.images}
+                                alt={`Question ${qIdx + 1} diagram`}
+                                maxHeightClass="max-h-[200px]"
+                              />
+                            )}
+
+                            {q.questionType === "theory" ? (
+                              <p className="text-[11px] font-medium text-teal-700 dark:text-teal-300 bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-900 px-2.5 py-1.5 rounded-lg">
+                                Theory / Descriptive Response Question
+                              </p>
+                            ) : (
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-[11px]">
                               {q.options?.map((opt, oIdx) => (
                                 <div
                                   key={opt.id || oIdx}
-                                  className={`p-2 rounded-lg border flex items-center justify-between gap-2 ${
+                                  className={`p-2 rounded-lg border space-y-1.5 ${
                                     opt.isCorrect
                                       ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 font-medium"
                                       : "bg-white dark:bg-zinc-950 border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-400"
                                   }`}
                                 >
-                                  <span className="truncate">{opt.text || `Option ${oIdx + 1}`}</span>
-                                  {opt.isCorrect && (
-                                    <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-100/60 dark:bg-emerald-900/40 px-1.5 py-0.5 rounded shrink-0">
-                                      Correct
-                                    </span>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="truncate">{opt.text || (opt.imageUrl ? `Option ${String.fromCharCode(65 + oIdx)} (Image)` : `Option ${oIdx + 1}`)}</span>
+                                    {opt.isCorrect && (
+                                      <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-100/60 dark:bg-emerald-900/40 px-1.5 py-0.5 rounded shrink-0">
+                                        Correct
+                                      </span>
+                                    )}
+                                  </div>
+                                  {opt.imageUrl && (
+                                    <QuestionImagePreview
+                                      src={opt.imageUrl}
+                                      compactHeader
+                                      maxHeightClass="max-h-[120px]"
+                                    />
                                   )}
                                 </div>
                               ))}
                             </div>
+                            )}
                             {q.explanation && (
                               <p className="text-[11px] text-slate-500 italic pt-1 border-t border-slate-200/50 dark:border-zinc-800/50">
                                 Explanation: {q.explanation}

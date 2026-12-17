@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   Clock, ChevronLeft, ChevronRight, Flag, CheckCircle2,
   Send, Code2, ClipboardList, Layers, Play, Check, Award,
-  RotateCcw, Sparkles, Terminal, FileCode, CheckCheck, XCircle, AlertCircle,
+  RotateCcw, Terminal, FileCode, CheckCheck, XCircle, AlertCircle,
   HelpCircle, ArrowRight, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen,
   Edit3, Copy, Search, CheckCircle, ExternalLink, ArrowUpRight, ListFilter, CornerDownRight, FileText, AlertTriangle, ArrowLeft, Database, X, LayoutGrid
 } from "lucide-react";
@@ -36,17 +36,20 @@ const CodeEditor = dynamic(
 );
 import { formatSourceCode } from "@/lib/compiler/code-formatter";
 import { useToast } from "@/hooks/use-toast";
-import { cn } from "@/lib/utils";
+import { cn, normalizeQuestionImages } from "@/lib/utils";
+import { QuestionImagePreview } from "@/components/quiz/question-image";
 import type { CodingLanguage, CodingProblem, TestCase, CodingSubmission } from "@/types/coding";
 
 export interface PracticeQuestion {
   id: string;
-  type: "single_choice" | "multiple_choice" | "coding" | "mcq";
+  type: "single_choice" | "multiple_choice" | "coding" | "mcq" | "theory";
   section?: "mcq" | "coding" | string;
   sectionTitle?: string;
   sectionIndex?: number;
   title: string;
   text: string;
+  imageUrl?: string;
+  images?: string[];
   marks: number;
   order?: number;
   difficulty?: "easy" | "medium" | "hard" | string;
@@ -54,7 +57,7 @@ export interface PracticeQuestion {
   inputFormat?: string;
   outputFormat?: string;
   allowedLanguages?: string[];
-  options?: { id: string; text: string; isCorrect?: boolean }[];
+  options?: { id: string; text: string; imageUrl?: string; isCorrect?: boolean }[];
   starterCode?: Record<string, string>;
   testCases?: { id?: string; input: string; expected_output?: string; expectedOutput?: string; is_hidden?: boolean }[];
   explanation?: string;
@@ -953,9 +956,9 @@ export function PracticeRunnerEngine({
 
         {/* Explanation / Editorial Section */}
         {(activeCodingProblem.explanation || (currentQuestion as any)?.explanation) && (
-          <div className="p-3.5 bg-blue-50/60 dark:bg-blue-950/25 rounded-xl border border-blue-200/80 dark:border-blue-900/40 space-y-1.5 pt-1">
-            <strong className="text-blue-700 dark:text-blue-300 text-xs font-bold uppercase tracking-wider block flex items-center gap-1.5">
-              <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" /> Explanation:
+          <div className="p-3.5 sm:p-4 bg-slate-50/90 dark:bg-zinc-900/70 rounded-xl border border-slate-200/90 dark:border-zinc-800 border-l-4 border-l-[#2563EB] space-y-1.5">
+            <strong className="text-slate-900 dark:text-white text-[11px] font-bold uppercase tracking-wider block">
+              Explanation
             </strong>
             <p className="text-slate-700 dark:text-zinc-300 whitespace-pre-line text-xs leading-relaxed">
               {activeCodingProblem.explanation || (currentQuestion as any)?.explanation}
@@ -1388,13 +1391,29 @@ export function PracticeRunnerEngine({
             </div>
 
             {/* Description / Statement */}
-            <div className="space-y-1.5">
-              <h2 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
-                {currentQuestion.type === "coding" ? "Problem Statement" : "Question Details"}
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-700 dark:text-zinc-300 leading-relaxed whitespace-pre-line">
-                {currentQuestion.text || currentQuestion.title}
-              </p>
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <h2 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                  {currentQuestion.type === "coding"
+                    ? "Problem Statement"
+                    : currentQuestion.type === "theory"
+                    ? "Theory / Descriptive Prompt"
+                    : "Question Details"}
+                </h2>
+                {(currentQuestion.text || normalizeQuestionImages(currentQuestion.imageUrl, currentQuestion.images).length === 0) && (
+                  <p className="text-xs sm:text-sm text-slate-700 dark:text-zinc-300 leading-relaxed whitespace-pre-line">
+                    {currentQuestion.text || currentQuestion.title}
+                  </p>
+                )}
+              </div>
+              {normalizeQuestionImages(currentQuestion.imageUrl, currentQuestion.images).length > 0 && (
+                <QuestionImagePreview
+                  src={currentQuestion.imageUrl}
+                  images={currentQuestion.images}
+                  alt={currentQuestion.title || "Question figure"}
+                  maxHeightClass="max-h-[340px]"
+                />
+              )}
             </div>
 
             {/* If Coding: Examples, Constraints, Input/Output Format */}
@@ -1460,9 +1479,9 @@ export function PracticeRunnerEngine({
 
             {/* Explanation if present */}
             {currentQuestion.explanation && (
-              <div className="p-3.5 bg-blue-50/60 dark:bg-blue-950/25 rounded-xl border border-blue-200/80 dark:border-blue-900/40 space-y-1.5">
-                <strong className="text-blue-700 dark:text-blue-300 text-xs font-bold uppercase tracking-wider block flex items-center gap-1.5">
-                  <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" /> Explanation
+              <div className="p-3.5 sm:p-4 bg-slate-50/90 dark:bg-zinc-900/70 rounded-xl border border-slate-200/90 dark:border-zinc-800 border-l-4 border-l-[#2563EB] space-y-1.5">
+                <strong className="text-slate-900 dark:text-white text-[11px] font-bold uppercase tracking-wider block">
+                  Explanation
                 </strong>
                 <p className="text-slate-700 dark:text-zinc-300 whitespace-pre-line text-xs leading-relaxed">
                   {currentQuestion.explanation}
@@ -1526,6 +1545,54 @@ export function PracticeRunnerEngine({
                 height="100%"
               />
             </div>
+          ) : currentQuestion.type === "theory" ? (
+            <div className="w-full h-full flex flex-col min-h-0 overflow-hidden bg-white dark:bg-[#18181B]">
+              <div className="h-10 border-b border-slate-200 dark:border-zinc-800 px-4 flex items-center justify-between shrink-0 bg-white dark:bg-[#18181B] select-none">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                    Descriptive / Theory Response
+                  </span>
+                  {typeof answers[currentQuestion.id] === "string" && answers[currentQuestion.id].trim().length > 0 && (
+                    <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800">
+                      Response Saved
+                    </span>
+                  )}
+                </div>
+                {typeof answers[currentQuestion.id] === "string" && answers[currentQuestion.id].length > 0 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => handleClearAnswer(currentQuestion.id)}
+                    className="h-7 text-[11px] font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/30 px-2 rounded-md cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3 mr-1" /> Clear Response
+                  </Button>
+                )}
+              </div>
+
+              <div className="flex-1 p-4 sm:p-6 flex flex-col gap-3 overflow-y-auto">
+                <textarea
+                  value={typeof answers[currentQuestion.id] === "string" ? answers[currentQuestion.id] : ""}
+                  onChange={(e) => {
+                    const text = e.target.value;
+                    setAnswers((prev) => ({
+                      ...prev,
+                      [currentQuestion.id]: text,
+                    }));
+                  }}
+                  placeholder="Write your complete answer here..."
+                  className="flex-1 min-h-[260px] w-full rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/40 dark:bg-zinc-900/50 p-4 text-xs sm:text-sm text-slate-800 dark:text-zinc-200 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600 resize-y"
+                />
+                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-zinc-400">
+                  <span>
+                    {typeof answers[currentQuestion.id] === "string"
+                      ? `${answers[currentQuestion.id].trim() ? answers[currentQuestion.id].trim().split(/\s+/).length : 0} words • ${answers[currentQuestion.id].length} characters`
+                      : "0 words • 0 characters"}
+                  </span>
+                  <span>Auto-saved locally until submission</span>
+                </div>
+              </div>
+            </div>
           ) : (
             <div className="w-full h-full flex flex-col min-h-0 overflow-hidden bg-white dark:bg-[#18181B]">
               {/* Header */}
@@ -1576,10 +1643,10 @@ export function PracticeRunnerEngine({
                             : "border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 bg-white dark:bg-[#18181B] text-slate-700 dark:text-zinc-300 hover:bg-slate-50/70 dark:hover:bg-zinc-800/50"
                         )}
                       >
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
                           <div
                             className={cn(
-                              "w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold border transition-colors shrink-0",
+                              "w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold border transition-colors shrink-0 mt-0.5",
                               isSelected
                                 ? "bg-blue-600 text-white border-blue-600 shadow-2xs"
                                 : "bg-slate-100 dark:bg-zinc-800 border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-400 group-hover:border-slate-300"
@@ -1587,9 +1654,21 @@ export function PracticeRunnerEngine({
                           >
                             {letter}
                           </div>
-                          <span className="leading-relaxed break-words text-xs sm:text-sm font-medium">
-                            {option.text}
-                          </span>
+                          <div className="min-w-0 flex-1 space-y-2">
+                            {option.text && (
+                              <span className="block leading-relaxed break-words text-xs sm:text-sm font-medium">
+                                {option.text}
+                              </span>
+                            )}
+                            {option.imageUrl && (
+                              <QuestionImagePreview
+                                src={option.imageUrl}
+                                alt={`Option ${letter} figure`}
+                                compactHeader
+                                maxHeightClass="max-h-[160px]"
+                              />
+                            )}
+                          </div>
                         </div>
 
                         {isSelected ? (
@@ -2130,10 +2209,31 @@ export function PracticeRunnerEngine({
                             {q.text || q.title}
                           </h3>
 
-                          {/* Options List */}
+                          {normalizeQuestionImages(q.imageUrl, q.images).length > 0 && (
+                            <QuestionImagePreview
+                              src={q.imageUrl}
+                              images={q.images}
+                              alt={q.title || "Question figure"}
+                              maxHeightClass="max-h-[240px]"
+                            />
+                          )}
+
+                          {q.type === "theory" ? (
+                            <div className="space-y-1.5 pt-1">
+                              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                                DESCRIPTIVE RESPONSE
+                              </p>
+                              <div className="p-3.5 rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/50 text-xs text-slate-700 dark:text-zinc-300 whitespace-pre-wrap">
+                                {typeof answers[q.id] === "string" && answers[q.id].trim()
+                                  ? answers[q.id]
+                                  : "No descriptive response entered yet."}
+                              </div>
+                            </div>
+                          ) : (
+                          /* Options List */
                           <div className="space-y-2 pt-1">
                             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                              OPTIONS & RESPONSE
+                              OPTIONS &amp; RESPONSE
                             </p>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                               {(q.options || []).map((opt, oIdx) => {
@@ -2143,38 +2243,48 @@ export function PracticeRunnerEngine({
                                   <div
                                     key={opt.id || oIdx}
                                     className={cn(
-                                      "p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 transition-all",
+                                      "p-3.5 rounded-xl border text-xs space-y-2 transition-all",
                                       isSelected
                                         ? "border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-xs"
                                         : "border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900/40 text-slate-600 dark:text-slate-400"
                                     )}
                                   >
-                                    <div className="flex items-center gap-3 min-w-0">
-                                      <div
-                                        className={cn(
-                                          "w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0",
-                                          isSelected
-                                            ? "bg-[#2563EB] text-white"
-                                            : "bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-slate-400"
-                                        )}
-                                      >
-                                        {String.fromCharCode(65 + oIdx)}
+                                    <div className="flex items-center justify-between gap-3">
+                                      <div className="flex items-center gap-3 min-w-0">
+                                        <div
+                                          className={cn(
+                                            "w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0",
+                                            isSelected
+                                              ? "bg-[#2563EB] text-white"
+                                              : "bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-slate-400"
+                                          )}
+                                        >
+                                          {String.fromCharCode(65 + oIdx)}
+                                        </div>
+                                        <span className={cn("truncate text-xs", isSelected ? "text-slate-900 dark:text-white font-bold" : "font-medium text-slate-700 dark:text-slate-300")}>
+                                          {opt.text || (opt.imageUrl ? `Option ${String.fromCharCode(65 + oIdx)}` : "")}
+                                        </span>
                                       </div>
-                                      <span className={cn("truncate text-xs", isSelected ? "text-slate-900 dark:text-white font-bold" : "font-medium text-slate-700 dark:text-slate-300")}>
-                                        {opt.text}
-                                      </span>
-                                    </div>
 
-                                    {isSelected && (
-                                      <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-[#2563EB] text-white shrink-0">
-                                        Selected
-                                      </span>
+                                      {isSelected && (
+                                        <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-[#2563EB] text-white shrink-0">
+                                          Selected
+                                        </span>
+                                      )}
+                                    </div>
+                                    {opt.imageUrl && (
+                                      <QuestionImagePreview
+                                        src={opt.imageUrl}
+                                        compactHeader
+                                        maxHeightClass="max-h-[120px]"
+                                      />
                                     )}
                                   </div>
                                 );
                               })}
                             </div>
                           </div>
+                          )}
                         </div>
                       </Card>
                     );

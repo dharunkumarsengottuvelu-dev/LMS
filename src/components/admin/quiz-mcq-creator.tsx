@@ -5,12 +5,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ListChecks, Edit2, Trash2, Check, ChevronUp } from "lucide-react";
+import { QuestionImageUploader, QuestionMultiImageUploader } from "@/components/quiz/question-image";
+import { normalizeQuestionImages } from "@/lib/utils";
 
 export interface McqQuestion {
   id: string;
   question: string;
+  imageUrl?: string;
+  images?: string[];
   type: "single" | "multiple";
   options: string[];
+  optionImages?: (string | undefined)[];
   correctIndex?: number;
   correctIndexes?: number[];
   explanation?: string;
@@ -31,15 +36,25 @@ export function QuizMcqCreator({ value, onChange }: QuizMcqCreatorProps) {
         const parsed = JSON.parse(value);
         if (Array.isArray(parsed)) {
           setQuestions(
-            parsed.map((q: any, idx: number) => ({
-              id: q.id || `q_${Date.now()}_${idx}`,
-              question: q.question || "",
-              type: q.type === "multiple" ? "multiple" : "single",
-              options: Array.isArray(q.options) && q.options.length >= 2 ? q.options : ["Option 1", "Option 2", "Option 3", "Option 4"],
-              correctIndex: typeof q.correctIndex === "number" ? q.correctIndex : 0,
-              correctIndexes: Array.isArray(q.correctIndexes) ? q.correctIndexes : [typeof q.correctIndex === "number" ? q.correctIndex : 0],
-              explanation: q.explanation || "",
-            }))
+            parsed.map((q: any, idx: number) => {
+              const qImgs = normalizeQuestionImages(q.imageUrl || q.image_url, q.images);
+              const opts = Array.isArray(q.options) && q.options.length >= 2 ? q.options : ["Option 1", "Option 2", "Option 3", "Option 4"];
+              const optImgs = Array.isArray(q.optionImages)
+                ? opts.map((_: unknown, oIdx: number) => q.optionImages[oIdx] || undefined)
+                : undefined;
+              return {
+                id: q.id || `q_${Date.now()}_${idx}`,
+                question: q.question || "",
+                imageUrl: qImgs[0] || undefined,
+                images: qImgs.length > 0 ? qImgs : undefined,
+                type: q.type === "multiple" ? "multiple" : "single",
+                options: opts,
+                optionImages: optImgs,
+                correctIndex: typeof q.correctIndex === "number" ? q.correctIndex : 0,
+                correctIndexes: Array.isArray(q.correctIndexes) ? q.correctIndexes : [typeof q.correctIndex === "number" ? q.correctIndex : 0],
+                explanation: q.explanation || "",
+              };
+            })
           );
         }
       } catch (e) {
@@ -99,6 +114,35 @@ export function QuizMcqCreator({ value, onChange }: QuizMcqCreatorProps) {
     }
   };
 
+  const updateQuestionImages = (index: number, imgs: string[]) => {
+    const newQs = [...questions];
+    const q = newQs[index];
+    if (q) {
+      newQs[index] = {
+        ...q,
+        images: imgs.length > 0 ? imgs : undefined,
+        imageUrl: imgs[0] || undefined,
+      };
+      setQuestions(newQs);
+      saveToParent(newQs);
+    }
+  };
+
+  const updateOptionImage = (qIndex: number, optIndex: number, url?: string) => {
+    const newQs = [...questions];
+    const q = newQs[qIndex];
+    if (q) {
+      const nextOptImages = q.options.map((_, i) => q.optionImages?.[i] || undefined);
+      nextOptImages[optIndex] = url || undefined;
+      newQs[qIndex] = {
+        ...q,
+        optionImages: nextOptImages.some(Boolean) ? nextOptImages : undefined,
+      };
+      setQuestions(newQs);
+      saveToParent(newQs);
+    }
+  };
+
   const updateQuestionType = (index: number, type: "single" | "multiple") => {
     const newQs = [...questions];
     const q = newQs[index];
@@ -132,7 +176,8 @@ export function QuizMcqCreator({ value, onChange }: QuizMcqCreatorProps) {
     const q = newQs[qIndex];
     if (q) {
       const newOptions = [...q.options, `Option ${q.options.length + 1}`];
-      newQs[qIndex] = { ...q, options: newOptions };
+      const nextOptImages = q.optionImages ? [...q.optionImages, undefined] : undefined;
+      newQs[qIndex] = { ...q, options: newOptions, optionImages: nextOptImages };
       setQuestions(newQs);
       saveToParent(newQs);
     }
@@ -143,6 +188,7 @@ export function QuizMcqCreator({ value, onChange }: QuizMcqCreatorProps) {
     const q = newQs[qIndex];
     if (q && q.options.length > 2) {
       const newOptions = q.options.filter((_, i) => i !== optIndex);
+      const nextOptImages = q.optionImages ? q.optionImages.filter((_, i) => i !== optIndex) : undefined;
       let newCorrectIndex = q.correctIndex === optIndex ? 0 : (q.correctIndex || 0) > optIndex ? (q.correctIndex || 0) - 1 : q.correctIndex;
       let newCorrectIndexes = (q.correctIndexes || [0])
         .filter((i) => i !== optIndex)
@@ -152,6 +198,7 @@ export function QuizMcqCreator({ value, onChange }: QuizMcqCreatorProps) {
       newQs[qIndex] = {
         ...q,
         options: newOptions,
+        optionImages: nextOptImages && nextOptImages.some(Boolean) ? nextOptImages : undefined,
         correctIndex: newCorrectIndex,
         correctIndexes: newCorrectIndexes,
       };
@@ -235,6 +282,11 @@ export function QuizMcqCreator({ value, onChange }: QuizMcqCreatorProps) {
                   <span className="text-[10px] font-bold text-[#6B7280] bg-[#F3F4F6] dark:bg-[#27272A] px-2 py-0.5 rounded-md uppercase">
                     {isMultiple ? "Multi-Select" : "Single Choice"}
                   </span>
+                  {q.imageUrl && (
+                    <span className="text-[10px] font-semibold text-[#2563EB] bg-[#EFF6FF] dark:bg-blue-950/40 px-2 py-0.5 rounded-md">
+                      Diagram Attached
+                    </span>
+                  )}
                 </div>
                 <p className="text-sm font-semibold text-[#111827] dark:text-[#FAFAFA] truncate">
                   {q.question || "Untitled Question"}
@@ -344,6 +396,16 @@ export function QuizMcqCreator({ value, onChange }: QuizMcqCreatorProps) {
               />
             </div>
 
+            {/* Optional Diagram / Figure Upload (Multiple Supported) */}
+            <div className="p-3 rounded-xl bg-[#F9FAFB] dark:bg-[#09090B] border border-[#E5E7EB] dark:border-[#27272A]">
+              <QuestionMultiImageUploader
+                imageUrl={q.imageUrl}
+                images={q.images}
+                onChange={(imgs) => updateQuestionImages(qIndex, imgs)}
+                compact
+              />
+            </div>
+
             {/* Options List */}
             <div className="space-y-3 pt-1">
               <div className="flex items-center justify-between">
@@ -360,49 +422,59 @@ export function QuizMcqCreator({ value, onChange }: QuizMcqCreatorProps) {
                   const isCorrect = correctSet.has(oIndex);
 
                   return (
-                    <div key={oIndex} className="flex items-center gap-2.5">
-                      {/* Correct Toggle Indicator */}
-                      <button
-                        type="button"
-                        onClick={() => toggleCorrectOption(qIndex, oIndex)}
-                        title={isCorrect ? "Marked as correct answer" : "Click to mark as correct answer"}
-                        className={`h-[42px] px-3 rounded-xl border text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 ${
-                          isCorrect
-                            ? "bg-[#2563EB] text-white border-[#2563EB] shadow-xs"
-                            : "bg-[#F9FAFB] dark:bg-[#09090B] text-[#6B7280] border-[#E5E7EB] dark:border-[#27272A] hover:border-[#2563EB]/40"
-                        }`}
-                      >
-                        <span className="font-mono text-[11px]">
-                          {isMultiple ? (isCorrect ? "[x]" : "[ ]") : (isCorrect ? "(o)" : "( )")}
-                        </span>
-                        <span>{isCorrect ? "Correct" : "Option"}</span>
-                      </button>
-
-                      {/* Option Text Input */}
-                      <Input
-                        value={opt}
-                        onChange={(e) => updateOptionText(qIndex, oIndex, e.target.value)}
-                        placeholder={`Option ${oIndex + 1} text...`}
-                        className={`h-[42px] text-xs rounded-xl flex-1 ${
-                          isCorrect
-                            ? "bg-[#EFF6FF] dark:bg-[#1E3A8A]/10 border-[#2563EB]/40 font-semibold text-[#111827] dark:text-[#FAFAFA]"
-                            : "bg-[#F9FAFB] dark:bg-[#09090B] border-[#E5E7EB] dark:border-[#27272A]"
-                        }`}
-                      />
-
-                      {/* Remove Option Button */}
-                      {q.options.length > 2 && (
-                        <Button
+                    <div key={oIndex} className="space-y-2 p-2.5 rounded-xl border border-[#E5E7EB] dark:border-[#27272A] bg-[#F9FAFB]/60 dark:bg-[#09090B]/60">
+                      <div className="flex items-center gap-2.5">
+                        {/* Correct Toggle Indicator */}
+                        <button
                           type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => removeOption(qIndex, oIndex)}
-                          className="h-[42px] px-3 text-xs font-semibold text-[#DC2626] hover:bg-[#DC2626]/10 rounded-xl"
-                          title="Remove Option"
+                          onClick={() => toggleCorrectOption(qIndex, oIndex)}
+                          title={isCorrect ? "Marked as correct answer" : "Click to mark as correct answer"}
+                          className={`h-[42px] px-3 rounded-xl border text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 ${
+                            isCorrect
+                              ? "bg-[#2563EB] text-white border-[#2563EB] shadow-xs"
+                              : "bg-[#F9FAFB] dark:bg-[#09090B] text-[#6B7280] border-[#E5E7EB] dark:border-[#27272A] hover:border-[#2563EB]/40"
+                          }`}
                         >
-                          Remove
-                        </Button>
-                      )}
+                          <span className="font-mono text-[11px]">
+                            {isMultiple ? (isCorrect ? "[x]" : "[ ]") : (isCorrect ? "(o)" : "( )")}
+                          </span>
+                          <span>{isCorrect ? "Correct" : "Option"}</span>
+                        </button>
+
+                        {/* Option Text Input */}
+                        <Input
+                          value={opt}
+                          onChange={(e) => updateOptionText(qIndex, oIndex, e.target.value)}
+                          placeholder={`Option ${oIndex + 1} text (optional if using image)...`}
+                          className={`h-[42px] text-xs rounded-xl flex-1 ${
+                            isCorrect
+                              ? "bg-[#EFF6FF] dark:bg-[#1E3A8A]/10 border-[#2563EB]/40 font-semibold text-[#111827] dark:text-[#FAFAFA]"
+                              : "bg-[#F9FAFB] dark:bg-[#09090B] border-[#E5E7EB] dark:border-[#27272A]"
+                          }`}
+                        />
+
+                        {/* Remove Option Button */}
+                        {q.options.length > 2 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => removeOption(qIndex, oIndex)}
+                            className="h-[42px] px-3 text-xs font-semibold text-[#DC2626] hover:bg-[#DC2626]/10 rounded-xl"
+                            title="Remove Option"
+                          >
+                            Remove
+                          </Button>
+                        )}
+                      </div>
+
+                      <div className="pl-2">
+                        <QuestionImageUploader
+                          optionMode
+                          imageUrl={q.optionImages?.[oIndex]}
+                          onChange={(url) => updateOptionImage(qIndex, oIndex, url)}
+                        />
+                      </div>
                     </div>
                   );
                 })}

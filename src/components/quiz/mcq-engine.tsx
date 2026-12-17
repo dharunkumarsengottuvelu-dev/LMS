@@ -21,7 +21,8 @@ import {
 import {
   Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger
 } from "@/components/ui/sheet";
-import { cn } from "@/lib/utils";
+import { cn, normalizeQuestionImages } from "@/lib/utils";
+import { QuestionImagePreview } from "@/components/quiz/question-image";
 import type { Assessment, AssessmentAttempt, Question } from "@/types";
 
 interface MCQEngineProps {
@@ -290,6 +291,15 @@ export function MCQAssessmentEngine({
             {currentQuestion.text}
           </h2>
 
+          {normalizeQuestionImages(currentQuestion.imageUrl, currentQuestion.images).length > 0 && (
+            <QuestionImagePreview
+              src={currentQuestion.imageUrl}
+              images={currentQuestion.images}
+              alt="Question figure"
+              maxHeightClass="max-h-[340px]"
+            />
+          )}
+
           {/* Options List with High-Contrast Text & Clear Selected State */}
           <div className="space-y-3 pt-2">
             {currentQuestion.type === "single_choice" || currentQuestion.type === "true_false" ? (
@@ -305,19 +315,30 @@ export function MCQAssessmentEngine({
                       key={option.id}
                       onClick={() => handleSingleAnswer(currentQuestion.id, option.id)}
                       className={cn(
-                        "flex items-center gap-4 p-5 rounded-xl border cursor-pointer transition-all duration-150",
+                        "flex items-start gap-4 p-5 rounded-xl border cursor-pointer transition-all duration-150",
                         isSelected
                           ? "bg-[#2563EB]/10 dark:bg-[#2563EB]/20 border-2 border-[#2563EB] shadow-sm"
                           : "bg-[#FAFAFA] dark:bg-[#09090B] border-[#E5E7EB] dark:border-[#27272A] hover:border-[#2563EB]/60 hover:bg-[#F3F4F6] dark:hover:bg-[#18181B]"
                       )}
                     >
-                      <RadioGroupItem value={option.id} id={`opt-${option.id}`} className="shrink-0 text-[#2563EB]" />
-                      <Label
-                        htmlFor={`opt-${option.id}`}
-                        className="cursor-pointer text-[15px] font-semibold text-[#111827] dark:text-[#FAFAFA] leading-relaxed flex-1"
-                      >
-                        {option.text}
-                      </Label>
+                      <RadioGroupItem value={option.id} id={`opt-${option.id}`} className="shrink-0 mt-1 text-[#2563EB]" />
+                      <div className="flex-1 min-w-0 space-y-2">
+                        {option.text && (
+                          <Label
+                            htmlFor={`opt-${option.id}`}
+                            className="cursor-pointer block text-[15px] font-semibold text-[#111827] dark:text-[#FAFAFA] leading-relaxed"
+                          >
+                            {option.text}
+                          </Label>
+                        )}
+                        {option.imageUrl && (
+                          <QuestionImagePreview
+                            src={option.imageUrl}
+                            compactHeader
+                            maxHeightClass="max-h-[160px]"
+                          />
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -331,7 +352,7 @@ export function MCQAssessmentEngine({
                     <div
                       key={option.id}
                       className={cn(
-                        "flex items-center gap-4 p-5 rounded-xl border cursor-pointer transition-all duration-150",
+                        "flex items-start gap-4 p-5 rounded-xl border cursor-pointer transition-all duration-150",
                         isSelected
                           ? "bg-[#2563EB]/10 dark:bg-[#2563EB]/20 border-2 border-[#2563EB] shadow-sm"
                           : "bg-[#FAFAFA] dark:bg-[#09090B] border-[#E5E7EB] dark:border-[#27272A] hover:border-[#2563EB]/60 hover:bg-[#F3F4F6] dark:hover:bg-[#18181B]"
@@ -343,11 +364,22 @@ export function MCQAssessmentEngine({
                         onCheckedChange={(checked) =>
                           handleMultipleAnswer(currentQuestion.id, option.id, checked === true)
                         }
-                        className="shrink-0 text-[#2563EB]"
+                        className="shrink-0 mt-1 text-[#2563EB]"
                       />
-                      <Label htmlFor={`opt-${option.id}`} className="cursor-pointer text-[15px] font-semibold text-[#111827] dark:text-[#FAFAFA] leading-relaxed flex-1">
-                        {option.text}
-                      </Label>
+                      <div className="flex-1 min-w-0 space-y-2">
+                        {option.text && (
+                          <Label htmlFor={`opt-${option.id}`} className="cursor-pointer block text-[15px] font-semibold text-[#111827] dark:text-[#FAFAFA] leading-relaxed">
+                            {option.text}
+                          </Label>
+                        )}
+                        {option.imageUrl && (
+                          <QuestionImagePreview
+                            src={option.imageUrl}
+                            compactHeader
+                            maxHeightClass="max-h-[160px]"
+                          />
+                        )}
+                      </div>
                     </div>
                   );
                 })}

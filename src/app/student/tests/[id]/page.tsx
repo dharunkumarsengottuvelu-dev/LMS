@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Loading } from "@/components/ui/loading";
 import { useToast } from "@/hooks/use-toast";
-import { getErrorMessage, cn } from "@/lib/utils";
+import { getErrorMessage, cn, normalizeQuestionImages } from "@/lib/utils";
 import { useAuth } from "@/components/providers/auth-provider";
 import { PracticeRunnerEngine, PracticeQuestion } from "@/components/quiz/practice-runner";
 import {
@@ -166,12 +166,19 @@ export default function StudentTestRunnerPage() {
           const rawQuestions: any[] = data.questions || [];
           const formatted: PracticeQuestion[] = rawQuestions.map((q: any, idx: number) => {
             const rawType = String(q.type || q.questionCategory || "").toLowerCase().trim();
+            const hasExplicitTheoryType =
+              rawType === "theory" ||
+              rawType === "descriptive" ||
+              rawType === "subjective" ||
+              rawType === "written";
             const hasExplicitMcqType =
-              rawType === "mcq" ||
-              rawType === "msq" ||
-              rawType === "single_choice" ||
-              rawType === "multiple_choice" ||
-              rawType === "multiple";
+              !hasExplicitTheoryType && (
+                rawType === "mcq" ||
+                rawType === "msq" ||
+                rawType === "single_choice" ||
+                rawType === "multiple_choice" ||
+                rawType === "multiple"
+              );
             const hasExplicitCodingType =
               rawType === "coding" ||
               rawType === "code" ||
@@ -189,12 +196,14 @@ export default function StudentTestRunnerPage() {
 
             const isCoding =
               !hasExplicitMcqType &&
+              !hasExplicitTheoryType &&
               (hasExplicitCodingType ||
                 String(q.questionId || "").startsWith("cp_") ||
                 hasValidTestCases);
 
             const isMSQ =
               !isCoding &&
+              !hasExplicitTheoryType &&
               (rawType === "msq" ||
                 rawType === "multiple_choice" ||
                 rawType === "multipleselect" ||
@@ -202,7 +211,7 @@ export default function StudentTestRunnerPage() {
             const qId = q.questionId || q.id || `q_${idx + 1}`;
             let sectionName = (q.sectionTitle || q.section || "").trim();
             if (!sectionName || sectionName.toLowerCase() === "mcq" || sectionName.toLowerCase() === "coding") {
-              sectionName = isCoding ? "Coding Challenges" : "Multiple Choice Questions";
+              sectionName = isCoding ? "Coding Challenges" : hasExplicitTheoryType ? "Theory & Descriptive" : "Multiple Choice Questions";
             }
 
             if (isCoding) {
@@ -235,30 +244,50 @@ export default function StudentTestRunnerPage() {
                 },
                 testCases: testCases.length > 0 ? testCases : [{ id: "tc_1", input: "1", expected_output: "1", is_hidden: false }]
               };
+            } else if (hasExplicitTheoryType) {
+              const qImages = normalizeQuestionImages(q.imageUrl || q.image_url, q.images);
+              return {
+                id: qId,
+                type: "theory",
+                title: q.question || q.title || `Theory Question ${idx + 1}`,
+                text: q.problemStatement || q.question || q.text || "",
+                imageUrl: qImages[0] || undefined,
+                images: qImages.length > 0 ? qImages : undefined,
+                marks: Number(q.marks) || 5,
+                section: sectionName,
+                sectionTitle: sectionName,
+                explanation: q.explanation || "",
+              };
             } else {
               // MCQ or MSQ
               const rawOpts =
-                Array.isArray(q.options) && q.options.length > 0
-                  ? q.options
-                  : Array.isArray(q.optionsList) && q.optionsList.length > 0
+                Array.isArray(q.optionsList) && q.optionsList.length > 0
                   ? q.optionsList
+                  : Array.isArray(q.options) && q.options.length > 0
+                  ? q.options
                   : [];
 
               const optionsList = rawOpts.map((opt: any, optIdx: number) => {
                 const optText = typeof opt === "string" ? opt : opt.text || opt.title || "";
+                const optImg = typeof opt === "object" ? (opt.imageUrl || opt.image_url || undefined) : undefined;
                 const isCorrect = typeof opt === "object" ? Boolean(opt.isCorrect) : optIdx === Number(q.correctOption || 0);
                 return {
                   id: typeof opt === "object" && opt.id ? String(opt.id) : `opt_${optIdx + 1}`,
                   text: optText,
+                  ...(optImg ? { imageUrl: optImg } : {}),
                   isCorrect: isCorrect,
                 };
               });
+
+              const qImages = normalizeQuestionImages(q.imageUrl || q.image_url, q.images);
 
               return {
                 id: qId,
                 type: isMSQ ? "multiple_choice" : "single_choice",
                 title: q.question || q.title || `Question ${idx + 1}`,
                 text: q.problemStatement || q.question || q.text || "",
+                imageUrl: qImages[0] || undefined,
+                images: qImages.length > 0 ? qImages : undefined,
                 marks: Number(q.marks) || 1,
                 section: sectionName,
                 sectionTitle: sectionName,

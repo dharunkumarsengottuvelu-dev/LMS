@@ -17,7 +17,6 @@ import {
   XCircle,
   AlertCircle,
   RotateCcw,
-  Sparkles,
   Terminal,
   FileCode,
   Save,
@@ -40,9 +39,10 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { cn, getErrorMessage } from "@/lib/utils";
+import { cn, getErrorMessage, normalizeQuestionImages } from "@/lib/utils";
 import { formatSourceCode } from "@/lib/compiler/code-formatter";
 import { PracticeRunnerEngine, PracticeQuestion } from "@/components/quiz/practice-runner";
+import { QuestionMultiImageUploader, QuestionImageUploader } from "@/components/quiz/question-image";
 import type { ScheduledTest, TestQuestion } from "@/components/admin/proctored-test-hub";
 
 // Dynamic Monaco editor to prevent SSR mismatch
@@ -148,11 +148,21 @@ export function AssessmentQuestionEditor({
         difficulty: q.difficulty || "medium",
         language: q.language || (typeof q.starterCode === "object" ? Object.keys(q.starterCode)[0] : "java"),
         problemStatement: q.problemStatement || q.description || "",
+        imageUrl: normalizeQuestionImages(q.imageUrl || (q as any).image_url, q.images)[0] || undefined,
+        images: (() => {
+          const imgs = normalizeQuestionImages(q.imageUrl || (q as any).image_url, q.images);
+          return imgs.length > 0 ? imgs : undefined;
+        })(),
         inputFormat: q.inputFormat || "",
         outputFormat: q.outputFormat || "",
         constraints: q.constraints || "",
         explanation: q.explanation || "",
-        options: q.options && q.options.length > 0 ? q.options : [
+        options: q.options && q.options.length > 0 ? q.options.map((opt: any, oIdx: number) => ({
+          id: opt.id ?? oIdx + 1,
+          text: opt.text ?? "",
+          imageUrl: opt.imageUrl || opt.image_url || undefined,
+          isCorrect: Boolean(opt.isCorrect),
+        })) : [
           { id: 1, text: "Option A", isCorrect: true },
           { id: 2, text: "Option B", isCorrect: false },
           { id: 3, text: "Option C", isCorrect: false },
@@ -249,11 +259,11 @@ export function AssessmentQuestionEditor({
   );
 
   // Add a brand new question
-  const handleAddNewQuestion = (type: "coding" | "mcq" = "coding") => {
+  const handleAddNewQuestion = (type: "coding" | "mcq" | "theory" = "coding") => {
     const newIdx = questions.length + 1;
     const newQ: TestQuestion = {
       id: `q_${Date.now()}_${newIdx}`,
-      title: type === "coding" ? `Coding Problem ${newIdx}` : `Question ${newIdx}`,
+      title: type === "coding" ? `Coding Problem ${newIdx}` : type === "theory" ? `Theory Question ${newIdx}` : `Question ${newIdx}`,
       type: type,
       marks: type === "coding" ? 10 : 2,
       section: targetSection || defaultSection,
@@ -480,7 +490,7 @@ export function AssessmentQuestionEditor({
 
   // Separate sections for Question Palette
   const mcqQuestions = useMemo(
-    () => questions.filter((q) => q.type === "mcq" || q.type === "msq"),
+    () => questions.filter((q) => q.type === "mcq" || q.type === "msq" || q.type === "theory"),
     [questions]
   );
   const codingQuestions = useMemo(
@@ -493,8 +503,10 @@ export function AssessmentQuestionEditor({
     return questions.map((q, idx) => {
       const isCoding = q.type === "coding";
       const isMSQ = q.type === "msq";
+      const isTheory = q.type === "theory";
       const qId = q.id || `q_${idx + 1}`;
       const secTitle = (q.section || defaultSection || "").trim();
+      const qImages = normalizeQuestionImages(q.imageUrl, q.images);
 
       if (isCoding) {
         const codingSec = secTitle || "Coding Challenges";
@@ -525,6 +537,20 @@ export function AssessmentQuestionEditor({
             is_hidden: Boolean(tc.isHidden),
           })),
         };
+      } else if (isTheory) {
+        const theorySec = secTitle || "Descriptive & Theory";
+        return {
+          id: qId,
+          type: "theory",
+          title: q.title || `Theory Question ${idx + 1}`,
+          text: q.problemStatement || q.description || q.title || "",
+          imageUrl: qImages[0],
+          images: qImages.length > 0 ? qImages : undefined,
+          marks: Number(q.marks) || 5,
+          section: theorySec,
+          sectionTitle: theorySec,
+          explanation: q.explanation || "",
+        };
       } else {
         const mcqSec = secTitle || (isMSQ ? "Multiple Select (MSQ)" : "Multiple Choice (MCQ)");
         return {
@@ -532,6 +558,8 @@ export function AssessmentQuestionEditor({
           type: isMSQ ? "multiple_choice" : "single_choice",
           title: q.title || `Question ${idx + 1}`,
           text: q.problemStatement || q.description || q.title || "",
+          imageUrl: qImages[0],
+          images: qImages.length > 0 ? qImages : undefined,
           marks: Number(q.marks) || 2,
           section: mcqSec,
           sectionTitle: mcqSec,
@@ -539,6 +567,7 @@ export function AssessmentQuestionEditor({
           options: (q.options || []).map((opt, oIdx) => ({
             id: String(opt.id || oIdx + 1),
             text: opt.text || "",
+            imageUrl: opt.imageUrl || undefined,
             isCorrect: Boolean(opt.isCorrect),
           })),
         };
@@ -786,6 +815,7 @@ export function AssessmentQuestionEditor({
                         <SelectItem value="coding">Coding Challenge</SelectItem>
                         <SelectItem value="mcq">Single Choice (MCQ)</SelectItem>
                         <SelectItem value="msq">Multiple Select (MSQ)</SelectItem>
+                        <SelectItem value="theory">Theory / Descriptive</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -887,6 +917,23 @@ export function AssessmentQuestionEditor({
                   />
                 </div>
 
+                {/* Optional Multi-Image / Diagram Upload for MCQ, MSQ & Theory */}
+                {currentQ?.type !== "coding" && (
+                  <div className="p-3 bg-slate-50/70 dark:bg-zinc-900/50 rounded-xl border border-slate-200/80 dark:border-zinc-800">
+                    <QuestionMultiImageUploader
+                      imageUrl={currentQ?.imageUrl}
+                      images={currentQ?.images}
+                      onChange={(nextImgs) =>
+                        updateCurrentQuestion({
+                          images: nextImgs.length > 0 ? nextImgs : undefined,
+                          imageUrl: nextImgs[0] || undefined,
+                        })
+                      }
+                      compact
+                    />
+                  </div>
+                )}
+
                 {/* Coding Details: Input Format, Output Format, Constraints */}
                 {currentQ?.type === "coding" && (
                   <>
@@ -932,11 +979,11 @@ export function AssessmentQuestionEditor({
                 )}
 
                 {/* Explanation Section (Visible and Editable) */}
-                <div className="p-3 bg-amber-50/60 dark:bg-amber-950/20 rounded-xl border border-amber-200/80 dark:border-amber-900/40 space-y-1.5">
-                  <strong className="text-amber-800 dark:text-amber-300 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
-                    <Sparkles className="h-3.5 w-3.5" /> Explanation / Editorial
+                <div className="p-3 bg-slate-50/90 dark:bg-zinc-900/60 rounded-xl border border-slate-200/90 dark:border-zinc-800 border-l-4 border-l-blue-600 space-y-1.5">
+                  <strong className="text-slate-800 dark:text-zinc-200 text-xs font-bold uppercase tracking-wider block">
+                    Explanation / Editorial
                   </strong>
-                  <p className="text-[11px] text-amber-700/80 dark:text-amber-400/80">
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
                     Displayed to students after submission or in solution reviews.
                   </p>
                   <Textarea
@@ -1015,7 +1062,7 @@ export function AssessmentQuestionEditor({
                         className="h-8 px-2.5 text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:bg-slate-200/60 dark:hover:bg-zinc-800 gap-1 rounded-lg"
                         title="Format Code (Shift + Alt + F)"
                       >
-                        <Sparkles className="h-3.5 w-3.5 text-blue-500" /> Format
+                        <FileCode className="h-3.5 w-3.5 text-blue-500" /> Format
                       </Button>
 
                       <Button
@@ -1505,6 +1552,33 @@ export function AssessmentQuestionEditor({
                     </div>
                   </div>
                 </>
+              ) : currentQ?.type === "theory" ? (
+                /* Theory / Descriptive Question Panel */
+                <div className="p-6 space-y-5 flex-1 overflow-y-auto">
+                  <div className="space-y-2 border-b border-slate-200 dark:border-zinc-800 pb-4">
+                    <span className="text-[11px] font-bold tracking-wider uppercase text-teal-600">
+                      Descriptive / Theory Question Mode
+                    </span>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Students will be presented with your question prompt, any attached diagrams/figures, and a multi-line written response editor.
+                    </h3>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-900/50 space-y-2">
+                    <p className="text-xs font-semibold text-slate-800 dark:text-zinc-200">
+                      Student Response Preview
+                    </p>
+                    <Textarea
+                      disabled
+                      rows={7}
+                      placeholder="Candidates will enter their detailed descriptive / theory answer here..."
+                      className="text-xs bg-white dark:bg-zinc-950 border-slate-200 dark:border-zinc-800"
+                    />
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                      Use the left panel to add multiple figures or diagrams and the Explanation / Editorial box to specify model answer guidance.
+                    </p>
+                  </div>
+                </div>
               ) : (
                 /* MCQ / MSQ Editor (Exact Visual Match to Student MCQ Card with Editing) */
                 <div className="p-6 space-y-6 flex-1 overflow-y-auto">
@@ -1524,95 +1598,111 @@ export function AssessmentQuestionEditor({
                       <div
                         key={opt.id || idx}
                         className={cn(
-                          "p-3.5 rounded-xl border flex items-center justify-between gap-3 transition-all",
+                          "p-3.5 rounded-xl border space-y-2.5 transition-all",
                           opt.isCorrect
                             ? "border-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/20 ring-1 ring-emerald-500"
                             : "border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900"
                         )}
                       >
-                        <div className="flex items-center gap-3 flex-1 min-w-0">
-                          {/* Option Prefix Circle */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!currentQ) return;
-                              const isMSQ = currentQ.type === "msq";
-                              const updatedOptions = (currentQ.options || []).map((o, oIdx) => {
-                                if (isMSQ) {
-                                  return oIdx === idx ? { ...o, isCorrect: !o.isCorrect } : o;
-                                } else {
-                                  return { ...o, isCorrect: oIdx === idx };
-                                }
-                              });
-                              updateCurrentQuestion({ options: updatedOptions });
-                            }}
-                            className={cn(
-                              "w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 transition-colors cursor-pointer border",
-                              opt.isCorrect
-                                ? "bg-emerald-600 text-white border-emerald-600"
-                                : "bg-slate-100 dark:bg-zinc-800 text-slate-500 border-slate-200 dark:border-zinc-700"
-                            )}
-                            title="Click to toggle as correct answer"
-                          >
-                            {String.fromCharCode(65 + idx)}
-                          </button>
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 flex-1 min-w-0">
+                            {/* Option Prefix Circle */}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!currentQ) return;
+                                const isMSQ = currentQ.type === "msq";
+                                const updatedOptions = (currentQ.options || []).map((o, oIdx) => {
+                                  if (isMSQ) {
+                                    return oIdx === idx ? { ...o, isCorrect: !o.isCorrect } : o;
+                                  } else {
+                                    return { ...o, isCorrect: oIdx === idx };
+                                  }
+                                });
+                                updateCurrentQuestion({ options: updatedOptions });
+                              }}
+                              className={cn(
+                                "w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 transition-colors cursor-pointer border",
+                                opt.isCorrect
+                                  ? "bg-emerald-600 text-white border-emerald-600"
+                                  : "bg-slate-100 dark:bg-zinc-800 text-slate-500 border-slate-200 dark:border-zinc-700"
+                              )}
+                              title="Click to toggle as correct answer"
+                            >
+                              {String.fromCharCode(65 + idx)}
+                            </button>
 
-                          {/* Option Text Input */}
-                          <Input
-                            value={opt.text}
-                            onChange={(e) => {
+                            {/* Option Text Input */}
+                            <Input
+                              value={opt.text}
+                              onChange={(e) => {
+                                if (!currentQ) return;
+                                const updatedOptions = (currentQ.options || []).map((o, oIdx) =>
+                                  oIdx === idx ? { ...o, text: e.target.value } : o
+                                );
+                                updateCurrentQuestion({ options: updatedOptions });
+                              }}
+                              placeholder={`Option ${String.fromCharCode(65 + idx)} text (optional if using image)...`}
+                              className="h-9 text-xs font-medium border-slate-200 dark:border-zinc-700 flex-1"
+                            />
+                          </div>
+
+                          {/* Correct Toggle & Delete */}
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!currentQ) return;
+                                const isMSQ = currentQ.type === "msq";
+                                const updatedOptions = (currentQ.options || []).map((o, oIdx) => {
+                                  if (isMSQ) {
+                                    return oIdx === idx ? { ...o, isCorrect: !o.isCorrect } : o;
+                                  } else {
+                                    return { ...o, isCorrect: oIdx === idx };
+                                  }
+                                });
+                                updateCurrentQuestion({ options: updatedOptions });
+                              }}
+                              className={cn(
+                                "text-xs font-bold px-2.5 py-1 rounded-lg border transition-all cursor-pointer",
+                                opt.isCorrect
+                                  ? "bg-emerald-600 text-white border-emerald-600"
+                                  : "text-slate-500 border-slate-200 dark:border-zinc-700 hover:border-emerald-500 hover:text-emerald-600"
+                              )}
+                            >
+                              {opt.isCorrect ? "Correct Answer" : "Mark Correct"}
+                            </button>
+
+                            {(currentQ?.options || []).length > 2 && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                  if (!currentQ) return;
+                                  const filtered = (currentQ.options || []).filter((_, oIdx) => oIdx !== idx);
+                                  updateCurrentQuestion({ options: filtered });
+                                }}
+                                className="h-8 px-2.5 text-xs font-semibold text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/20"
+                              >
+                                Delete
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="pl-10">
+                          <QuestionImageUploader
+                            optionMode
+                            imageUrl={opt.imageUrl}
+                            onChange={(url) => {
                               if (!currentQ) return;
                               const updatedOptions = (currentQ.options || []).map((o, oIdx) =>
-                                oIdx === idx ? { ...o, text: e.target.value } : o
+                                oIdx === idx ? { ...o, imageUrl: url } : o
                               );
                               updateCurrentQuestion({ options: updatedOptions });
                             }}
-                            placeholder={`Enter Option ${String.fromCharCode(65 + idx)}...`}
-                            className="h-9 text-xs font-medium border-slate-200 dark:border-zinc-700 flex-1"
                           />
-                        </div>
-
-                        {/* Correct Toggle & Delete */}
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!currentQ) return;
-                              const isMSQ = currentQ.type === "msq";
-                              const updatedOptions = (currentQ.options || []).map((o, oIdx) => {
-                                if (isMSQ) {
-                                  return oIdx === idx ? { ...o, isCorrect: !o.isCorrect } : o;
-                                } else {
-                                  return { ...o, isCorrect: oIdx === idx };
-                                }
-                              });
-                              updateCurrentQuestion({ options: updatedOptions });
-                            }}
-                            className={cn(
-                              "text-xs font-bold px-2.5 py-1 rounded-lg border transition-all cursor-pointer",
-                              opt.isCorrect
-                                ? "bg-emerald-600 text-white border-emerald-600"
-                                : "text-slate-500 border-slate-200 dark:border-zinc-700 hover:border-emerald-500 hover:text-emerald-600"
-                            )}
-                          >
-                            {opt.isCorrect ? "Correct Answer" : "Mark Correct"}
-                          </button>
-
-                          {(currentQ?.options || []).length > 2 && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => {
-                                if (!currentQ) return;
-                                const filtered = (currentQ.options || []).filter((_, oIdx) => oIdx !== idx);
-                                updateCurrentQuestion({ options: filtered });
-                              }}
-                              className="h-8 px-2.5 text-xs font-semibold text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/20"
-                            >
-                              Delete
-                            </Button>
-                          )}
                         </div>
                       </div>
                     ))}
@@ -1680,7 +1770,7 @@ export function AssessmentQuestionEditor({
                     </span>
                     <div className="grid grid-cols-5 gap-2">
                       {questions.map((q, idx) => {
-                        if (q.type !== "mcq" && q.type !== "msq") return null;
+                        if (q.type !== "mcq" && q.type !== "msq" && q.type !== "theory") return null;
                         const isCurrent = activeIndex === idx;
                         return (
                           <button

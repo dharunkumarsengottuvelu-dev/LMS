@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { PracticeRunnerEngine, PracticeQuestion } from "@/components/quiz/practice-runner";
+import { QuestionImagePreview } from "@/components/quiz/question-image";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, AlertCircle, RefreshCw, CheckCircle2, RotateCcw, Check, X, Copy } from "lucide-react";
@@ -9,7 +10,7 @@ import { Card, CardContent, CardTitle, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { cn } from "@/lib/utils";
+import { cn, normalizeQuestionImages } from "@/lib/utils";
 import { calculateEqualWeights } from "@/lib/practice-progress";
 
 interface SubModuleMeta {
@@ -102,12 +103,14 @@ function normalizeAssessmentOptions(rawOptions: any[], q: any) {
       };
     }
     const text = opt.text || opt.optionText || opt.title || opt.option || "";
+    const imageUrl = opt.imageUrl || opt.image_url || undefined;
     const isLetterOrIdx = correctIdxSet.has(oIdx);
-    const isTextMatch = (typeof q.answer === "string" && q.answer.trim().toLowerCase() === text.trim().toLowerCase()) ||
-                        (typeof q.correctOption === "string" && q.correctOption.trim().toLowerCase() === text.trim().toLowerCase());
+    const isTextMatch = (text.trim() !== "" && typeof q.answer === "string" && q.answer.trim().toLowerCase() === text.trim().toLowerCase()) ||
+                        (text.trim() !== "" && typeof q.correctOption === "string" && q.correctOption.trim().toLowerCase() === text.trim().toLowerCase());
     return {
       id: opt.id || `opt_${oIdx}`,
       text: text,
+      ...(imageUrl ? { imageUrl } : {}),
       isCorrect: Boolean(opt.isCorrect || opt.correct) || isLetterOrIdx || isTextMatch,
     };
   });
@@ -356,25 +359,30 @@ export default function AssessmentTakePage() {
         rawSections.forEach((sec: any, sIdx: number) => {
           const customSecTitle = sec.title || `Section ${sIdx + 1}`;
 
-          // MCQs in this section
+          // MCQs / MSQs / Theory in this section
           const secMcqs = sec.mcqQuestions || [];
           secMcqs.forEach((q: any) => {
-            const normalizedOptions = normalizeAssessmentOptions(q.options, q);
+            const rawQType = String(q.questionType || q.type || "").toLowerCase().trim();
+            const isTheory = rawQType === "theory" || rawQType === "descriptive" || rawQType === "subjective" || rawQType === "written";
+            const normalizedOptions = isTheory ? [] : normalizeAssessmentOptions(q.options, q);
             const correctCount = normalizedOptions.filter((o: any) => o.isCorrect).length;
-            const isMulti = q.questionType === "multiple" || correctCount > 1;
+            const isMulti = !isTheory && (q.questionType === "multiple" || rawQType === "msq" || correctCount > 1);
             const qWeight = q.marks !== undefined ? Number(q.marks) : (q.weight !== undefined ? Number(q.weight) : (q.points !== undefined ? Number(q.points) : (equalWeights[globalMcqIdx] || 10)));
             const qSec = (q.sectionTitle || q.section || "").trim();
             const finalSec = (qSec && qSec !== "mcq" && qSec !== "coding") ? qSec : customSecTitle;
+            const qImgs = normalizeQuestionImages(q.imageUrl || q.image_url, q.images);
             formattedQuestions.push({
               id: q.id || `mcq_${globalMcqIdx}`,
-              type: isMulti ? "multiple_choice" : "single_choice",
+              type: isTheory ? "theory" : isMulti ? "multiple_choice" : "single_choice",
               section: finalSec,
               sectionTitle: finalSec,
               sectionIndex: sIdx,
               title: q.title || `Question ${globalMcqIdx + 1}`,
-              text: q.questionText || q.text || q.title || "Choose the correct option:",
+              text: q.questionText || q.text || q.title || (qImgs.length > 0 ? "" : isTheory ? "Write your descriptive answer:" : "Choose the correct option:"),
+              imageUrl: qImgs[0] || undefined,
+              images: qImgs.length > 0 ? qImgs : undefined,
               marks: qWeight,
-              options: normalizedOptions,
+              options: isTheory ? undefined : normalizedOptions,
               explanation: q.explanation || ""
             });
             globalMcqIdx++;
@@ -456,21 +464,26 @@ export default function AssessmentTakePage() {
         const equalWeights = calculateEqualWeights(totalSubModuleMarks, totalQuestionCount);
 
         mcqs.forEach((q: any, idx: number) => {
-          const normalizedOptions = normalizeAssessmentOptions(q.options, q);
+          const rawQType = String(q.questionType || q.type || "").toLowerCase().trim();
+          const isTheory = rawQType === "theory" || rawQType === "descriptive" || rawQType === "subjective" || rawQType === "written";
+          const normalizedOptions = isTheory ? [] : normalizeAssessmentOptions(q.options, q);
           const correctCount = normalizedOptions.filter((o: any) => o.isCorrect).length;
-          const isMulti = q.questionType === "multiple" || correctCount > 1;
+          const isMulti = !isTheory && (q.questionType === "multiple" || rawQType === "msq" || correctCount > 1);
           const qWeight = q.marks !== undefined ? Number(q.marks) : (q.weight !== undefined ? Number(q.weight) : (q.points !== undefined ? Number(q.points) : (equalWeights[idx] || 10)));
           const qSec = (q.sectionTitle || q.section || "").trim();
           const finalSec = (qSec && qSec !== "mcq" && qSec !== "coding") ? qSec : customMcqTitle;
+          const qImgs = normalizeQuestionImages(q.imageUrl || q.image_url, q.images);
           formattedQuestions.push({
             id: q.id || `mcq_${idx}`,
-            type: isMulti ? "multiple_choice" : "single_choice",
+            type: isTheory ? "theory" : isMulti ? "multiple_choice" : "single_choice",
             section: finalSec,
             sectionTitle: finalSec,
             title: q.title || `Question ${idx + 1}`,
-            text: q.questionText || q.text || q.title || "Choose the correct option:",
+            text: q.questionText || q.text || q.title || (qImgs.length > 0 ? "" : isTheory ? "Write your descriptive answer:" : "Choose the correct option:"),
+            imageUrl: qImgs[0] || undefined,
+            images: qImgs.length > 0 ? qImgs : undefined,
             marks: qWeight,
-            options: normalizedOptions,
+            options: isTheory ? undefined : normalizedOptions,
             explanation: q.explanation || ""
           });
         });
@@ -606,6 +619,8 @@ export default function AssessmentTakePage() {
         } else if (cqAns && cqAns.code && cqAns.code.trim().length > 0) {
           obtainedMarks += Math.round(qMarks * 0.5);
         }
+      } else if (q.type === "theory") {
+        // Descriptive response saved for instructor grading without disturbing MCQ auto-evaluation
       } else {
         const rawStudentAns = answers[q.id];
         const studentAnsArray: string[] = Array.isArray(rawStudentAns)
@@ -616,14 +631,14 @@ export default function AssessmentTakePage() {
 
         const correctOpts = q.options?.filter(o => o.isCorrect) || [];
         const correctIds = correctOpts.map(o => o.id);
-        const correctTexts = correctOpts.map(o => o.text.trim().toLowerCase());
+        const correctTexts = correctOpts.map(o => o.text.trim().toLowerCase()).filter(Boolean);
 
         const isMatch =
           studentAnsArray.length > 0 &&
           studentAnsArray.length === correctOpts.length &&
           studentAnsArray.every(ans => {
             const ansStr = String(ans).trim().toLowerCase();
-            return correctIds.includes(ans) || correctTexts.includes(ansStr);
+            return correctIds.includes(ans) || (ansStr !== "" && correctTexts.includes(ansStr));
           });
 
         if (isMatch) {
@@ -1104,7 +1119,28 @@ export default function AssessmentTakePage() {
                       {q.text || q.title}
                     </h3>
 
-                    {/* Options List */}
+                    {normalizeQuestionImages(q.imageUrl, q.images).length > 0 && (
+                      <QuestionImagePreview
+                        src={q.imageUrl}
+                        images={q.images}
+                        alt={q.title || "Question figure"}
+                        maxHeightClass="max-h-[260px]"
+                      />
+                    )}
+
+                    {q.type === "theory" ? (
+                      <div className="space-y-1.5 pt-1">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                          SUBMITTED DESCRIPTIVE RESPONSE
+                        </p>
+                        <div className="p-3.5 rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900/50 text-xs text-slate-700 dark:text-zinc-300 whitespace-pre-wrap leading-relaxed">
+                          {typeof studentChoice === "string" && studentChoice.trim()
+                            ? studentChoice
+                            : "No response submitted."}
+                        </div>
+                      </div>
+                    ) : (
+                    /* Options List */
                     <div className="space-y-2 pt-1">
                       <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                         OPTIONS & RESPONSE
@@ -1117,45 +1153,55 @@ export default function AssessmentTakePage() {
                             <div
                               key={opt.id || oIdx}
                               className={cn(
-                                "p-3.5 rounded-xl border text-xs flex items-center justify-between gap-3 transition-all",
+                                "p-3.5 rounded-xl border text-xs space-y-2 transition-all",
                                 isSelected
                                   ? "border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-xs"
                                   : "border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900/40 text-slate-600 dark:text-slate-400"
                               )}
                             >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <div
-                                  className={cn(
-                                    "w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0",
-                                    isSelected
-                                      ? "bg-[#2563EB] text-white"
-                                      : "bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-slate-400"
-                                  )}
-                                >
-                                  {String.fromCharCode(65 + oIdx)}
+                              <div className="flex items-center justify-between gap-3">
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div
+                                    className={cn(
+                                      "w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0",
+                                      isSelected
+                                        ? "bg-[#2563EB] text-white"
+                                        : "bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-slate-400"
+                                    )}
+                                  >
+                                    {String.fromCharCode(65 + oIdx)}
+                                  </div>
+                                  <span className={cn("truncate text-xs", isSelected ? "text-slate-900 dark:text-white font-bold" : "font-medium text-slate-700 dark:text-slate-300")}>
+                                    {opt.text || (opt.imageUrl ? `Option ${String.fromCharCode(65 + oIdx)}` : "")}
+                                  </span>
                                 </div>
-                                <span className={cn("truncate text-xs", isSelected ? "text-slate-900 dark:text-white font-bold" : "font-medium text-slate-700 dark:text-slate-300")}>
-                                  {opt.text}
-                                </span>
-                              </div>
 
-                              {isSelected && (
-                                <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-[#2563EB] text-white shrink-0">
-                                  Selected
-                                </span>
+                                {isSelected && (
+                                  <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-[#2563EB] text-white shrink-0">
+                                    Selected
+                                  </span>
+                                )}
+                              </div>
+                              {opt.imageUrl && (
+                                <QuestionImagePreview
+                                  src={opt.imageUrl}
+                                  compactHeader
+                                  maxHeightClass="max-h-[120px]"
+                                />
                               )}
                             </div>
                           );
                         })}
                       </div>
-
-                      {q.explanation && (
-                        <div className="mt-3 p-3.5 bg-slate-50 dark:bg-zinc-900/50 rounded-xl border border-slate-200/60 dark:border-zinc-800 text-xs text-slate-600 dark:text-slate-400">
-                          <strong className="text-slate-900 dark:text-white font-bold">Explanation: </strong>
-                          {q.explanation}
-                        </div>
-                      )}
                     </div>
+                    )}
+
+                    {q.explanation && (
+                      <div className="mt-3 p-3.5 bg-slate-50 dark:bg-zinc-900/50 rounded-xl border border-slate-200/60 dark:border-zinc-800 text-xs text-slate-600 dark:text-slate-400">
+                        <strong className="text-slate-900 dark:text-white font-bold">Explanation: </strong>
+                        {q.explanation}
+                      </div>
+                    )}
                   </div>
                 </Card>
               );

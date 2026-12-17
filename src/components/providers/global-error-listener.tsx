@@ -52,8 +52,14 @@ export function GlobalErrorListener() {
       const reason = event.reason;
       const reasonStr = String(reason?.name || reason?.message || reason || "");
 
-      // 1. Monaco & fetch cancellation signals (e.g. Canceled: Canceled / AbortError)
+      // 1. Monaco cancellation & browser-extension message-channel disconnects
+      const isBenignExtensionChannelError =
+        reasonStr.includes("message channel closed before a response was received") ||
+        reasonStr.includes("message port closed before a response was received") ||
+        reasonStr.includes("Extension context invalidated");
+
       if (
+        isBenignExtensionChannelError ||
         reasonStr.includes("Canceled") ||
         reasonStr.includes("cancelled") ||
         reasonStr.includes("AbortError") ||
@@ -63,8 +69,8 @@ export function GlobalErrorListener() {
         if (typeof event.preventDefault === "function") {
           event.preventDefault();
         }
-        if ("stopImmediatePropagation" in event && typeof (event as any).stopImmediatePropagation === "function") {
-          (event as any).stopImmediatePropagation();
+        if ("stopImmediatePropagation" in event && typeof (event as { stopImmediatePropagation?: unknown }).stopImmediatePropagation === "function") {
+          (event as { stopImmediatePropagation: () => void }).stopImmediatePropagation();
         }
         return;
       }
@@ -98,6 +104,9 @@ export function GlobalErrorListener() {
         .join(" ");
 
       if (
+        allArgs.includes("message channel closed before a response was received") ||
+        allArgs.includes("message port closed before a response was received") ||
+        allArgs.includes("Extension context invalidated") ||
         allArgs.includes("Canceled: Canceled") ||
         (firstArg.includes("[  ERR") && allArgs.includes("Canceled")) ||
         allArgs.includes("ERR Canceled") ||

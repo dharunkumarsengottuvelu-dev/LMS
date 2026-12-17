@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { Globe, Lock, Code2, Database, X } from "lucide-react";
+import { Globe, Lock, Code2, Database, X, ImagePlus } from "lucide-react";
 import {
   getTemplateConfig,
   ModuleTemplateConfig,
@@ -20,7 +20,17 @@ import {
 import { safeParseSpreadsheet, downloadExcelWorkbook, downloadSpreadsheetFile } from "@/lib/excel-security";
 import { isCompilerSupportedLanguage, normalizeLanguageId, COMPILER_SUPPORTED_LANGUAGE_IDS } from "@/lib/compiler/coding-language-mode";
 import { CodingProblemsService } from "@/services/coding-problems.service";
-import { cn } from "@/lib/utils";
+import {
+  cn,
+  extractImageFilesFromZip,
+  ZipImageExtractionResult,
+  normalizeImageFilename,
+  hasValidQuestionImageExtension,
+  isHttpImageReference,
+  isValidQuestionImageUrl,
+  validateQuestionImageFile,
+  splitImageReferences,
+} from "@/lib/utils";
 
 export interface BulkUploadProps {
   isOpen?: boolean;
@@ -40,11 +50,30 @@ interface RowValidationError {
   message: string;
 }
 
+interface ImageRefCheck {
+  fieldKey: string;
+  refValue: string;
+  status: "url" | "zip" | "missing" | "invalid_format" | "invalid_url";
+  matchedFile?: File;
+  error?: string;
+  warning?: string;
+}
+
+interface RowImageMeta {
+  status: "none" | "url" | "zip" | "missing" | "invalid_format" | "invalid_url";
+  refValue?: string;
+  matchedFile?: File;
+  error?: string;
+  warning?: string;
+  fieldChecks?: ImageRefCheck[];
+}
+
 interface ParsedRowResult {
   rowNumber: number;
   rawRow: Record<string, any>;
   errors: RowValidationError[];
   isValid: boolean;
+  imageMeta?: RowImageMeta;
 }
 
 export function BulkUploadModal(props: BulkUploadProps) {
@@ -115,6 +144,11 @@ export function BulkUploadComponent({
   }, [currentModuleType, isCodingModule, codingLanguageMode, codingSingleLanguage, codingMultiLanguages]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const zipInputRef = useRef<HTMLInputElement>(null);
+  const supportsQuestionImages = useMemo(
+    () => config.columns.some((c) => c.key === "imageUrl"),
+    [config]
+  );
 
   // Column Customizer State
   const [selectedColumnKeys, setSelectedColumnKeys] = useState<string[]>(() =>
@@ -137,6 +171,10 @@ export function BulkUploadComponent({
   }, [currentStep]);
 
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [uploadedZipFile, setUploadedZipFile] = useState<File | null>(null);
+  const [zipExtractResult, setZipExtractResult] = useState<ZipImageExtractionResult | null>(null);
+  const [isExtractingZip, setIsExtractingZip] = useState(false);
+  const [isUploadingImages, setIsUploadingImages] = useState(false);
   const [parsedRows, setParsedRows] = useState<ParsedRowResult[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [previewFilter, setPreviewFilter] = useState<"all" | "valid" | "invalid">("all");
@@ -157,6 +195,8 @@ export function BulkUploadComponent({
   useEffect(() => {
     setParsedRows([]);
     setUploadedFile(null);
+    setUploadedZipFile(null);
+    setZipExtractResult(null);
     setCurrentStep("upload");
     setPreviewViewMode(config.groupByField ? "modules" : "table");
   }, [currentModuleType]);
@@ -262,9 +302,48 @@ export function BulkUploadComponent({
     ).length;
   }, [parsedRows]);
 
+  const imageStats = useMemo(() => {
+    let withValidImages = 0;
+    let withoutImages = 0;
+    let missingFiles = 0;
+    let invalidFormats = 0;
+    let invalidUrls = 0;
+    let duplicateRefs = 0;
+
+    parsedRows.forEach((r) => {
+      const m = r.imageMeta;
+      if (!m || m.status === "none") {
+        withoutImages++;
+      } else if (m.status === "url" || m.status === "zip") {
+        withValidImages++;
+        if (m.warning) duplicateRefs++;
+      } else if (m.status === "missing") {
+        missingFiles++;
+      } else if (m.status === "invalid_format") {
+        invalidFormats++;
+      } else if (m.status === "invalid_url") {
+        invalidUrls++;
+      }
+    });
+
+    return {
+      withValidImages,
+      withoutImages,
+      missingFiles,
+      invalidFormats,
+      invalidUrls,
+      duplicateRefs,
+      issueCount: missingFiles + invalidFormats + invalidUrls,
+    };
+  }, [parsedRows]);
+
   const resetState = () => {
     setCurrentStep("upload");
     setUploadedFile(null);
+    setUploadedZipFile(null);
+    setZipExtractResult(null);
+    setIsExtractingZip(false);
+    setIsUploadingImages(false);
     setParsedRows([]);
     setIsProcessing(false);
     setPreviewFilter("all");
@@ -277,6 +356,7 @@ export function BulkUploadComponent({
     setIsJobExecuting(false);
     setReconciliationReport(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
+    if (zipInputRef.current) zipInputRef.current.value = "";
   };
 
   const handleModalClose = () => {
@@ -353,6 +433,194 @@ export function BulkUploadComponent({
     }
   };
 
+  const IMAGE_FIELD_KEYS = ["imageUrl", "optionAImage", "optionBImage", "optionCImage", "optionDImage"] as const;
+
+  const extractFieldRefs = (rawRow: Record<string, any>, fieldKey: string): string[] => {
+    if (fieldKey === "imageUrl") {
+      return [
+        ...splitImageReferences(rawRow.images),
+        ...splitImageReferences(rawRow.imageUrl || rawRow.image_url || rawRow.questionImage || rawRow.image),
+      ];
+    }
+    const single = String(rawRow[fieldKey] || "").trim();
+    return single ? [single] : [];
+  };
+
+  const annotateRowImages = (
+    rows: ParsedRowResult[],
+    zipData: ZipImageExtractionResult | null,
+    zipName?: string
+  ): ParsedRowResult[] => {
+    const refCounts = new Map<string, number>();
+    rows.forEach((r) => {
+      IMAGE_FIELD_KEYS.forEach((fk) => {
+        extractFieldRefs(r.rawRow, fk).forEach((ref) => {
+          const key = isHttpImageReference(ref) ? ref.toLowerCase() : normalizeImageFilename(ref);
+          refCounts.set(key, (refCounts.get(key) || 0) + 1);
+        });
+      });
+    });
+
+    const dupZipSet = new Set((zipData?.duplicateNames || []).map((n) => n.toLowerCase()));
+
+    return rows.map((r) => {
+      const rawType = String(r.rawRow.type || "").toLowerCase().trim();
+      if (rawType === "coding" || rawType === "code" || rawType === "programming") {
+        return { ...r, imageMeta: { status: "none" } };
+      }
+
+      const fieldChecks: ImageRefCheck[] = [];
+
+      IMAGE_FIELD_KEYS.forEach((fk) => {
+        const refs = extractFieldRefs(r.rawRow, fk);
+        refs.forEach((rawRef) => {
+          if (isHttpImageReference(rawRef)) {
+            if (!isValidQuestionImageUrl(rawRef)) {
+              fieldChecks.push({
+                fieldKey: fk,
+                refValue: rawRef,
+                status: "invalid_url",
+                error: `Invalid image URL (${rawRef}). Question/option will import without this image.`,
+              });
+              return;
+            }
+            const isDup = (refCounts.get(rawRef.toLowerCase()) || 0) > 1;
+            fieldChecks.push({
+              fieldKey: fk,
+              refValue: rawRef,
+              status: "url",
+              warning: isDup ? `Duplicate image URL (${rawRef}).` : undefined,
+            });
+            return;
+          }
+
+          const normName = normalizeImageFilename(rawRef);
+          if (!hasValidQuestionImageExtension(normName)) {
+            fieldChecks.push({
+              fieldKey: fk,
+              refValue: rawRef,
+              status: "invalid_format",
+              error: `Unsupported format "${rawRef}". Allowed: PNG, JPG, JPEG, WebP.`,
+            });
+            return;
+          }
+
+          const matchedFile = zipData?.filesByName.get(normName);
+          if (!matchedFile) {
+            fieldChecks.push({
+              fieldKey: fk,
+              refValue: rawRef,
+              status: "missing",
+              error: zipData
+                ? `Image "${rawRef}" not found in "${zipName || "ZIP archive"}".`
+                : `Image "${rawRef}" requires uploading the matching ZIP folder.`,
+            });
+            return;
+          }
+
+          const fileCheck = validateQuestionImageFile(matchedFile);
+          if (!fileCheck.valid) {
+            fieldChecks.push({
+              fieldKey: fk,
+              refValue: rawRef,
+              status: "invalid_format",
+              error: fileCheck.error || `Invalid image "${rawRef}".`,
+            });
+            return;
+          }
+
+          const warnings: string[] = [];
+          if (dupZipSet.has(normName)) {
+            warnings.push(`Duplicate filename "${normName}" in ZIP.`);
+          }
+          if ((refCounts.get(normName) || 0) > 1) {
+            warnings.push(`Image "${rawRef}" referenced by multiple fields/questions.`);
+          }
+
+          fieldChecks.push({
+            fieldKey: fk,
+            refValue: rawRef,
+            status: "zip",
+            matchedFile,
+            warning: warnings.length > 0 ? warnings.join(" ") : undefined,
+          });
+        });
+      });
+
+      if (fieldChecks.length === 0) {
+        return { ...r, imageMeta: { status: "none" } };
+      }
+
+      const firstError = fieldChecks.find((c) => c.error);
+      const firstWarning = fieldChecks.find((c) => c.warning);
+      const firstZip = fieldChecks.find((c) => c.status === "zip");
+      const firstUrl = fieldChecks.find((c) => c.status === "url");
+
+      const aggStatus: RowImageMeta["status"] = firstError
+        ? firstError.status
+        : firstZip
+        ? "zip"
+        : firstUrl
+        ? "url"
+        : "none";
+
+      return {
+        ...r,
+        imageMeta: {
+          status: aggStatus,
+          refValue: fieldChecks.map((c) => c.refValue).join(", "),
+          matchedFile: firstZip?.matchedFile,
+          error: fieldChecks.map((c) => c.error).filter(Boolean).join(" ") || undefined,
+          warning: fieldChecks.map((c) => c.warning).filter(Boolean).join(" ") || undefined,
+          fieldChecks,
+        },
+      };
+    });
+  };
+
+  const handleZipUpload = async (file: File) => {
+    if (!file.name.toLowerCase().endsWith(".zip")) {
+      toast({
+        title: "Invalid Archive",
+        description: "Please upload a .zip archive containing question images (PNG, JPG, JPEG, WebP).",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setIsExtractingZip(true);
+    setUploadedZipFile(file);
+    try {
+      const result = await extractImageFilesFromZip(file);
+      setZipExtractResult(result);
+      setParsedRows((prev) => (prev.length > 0 ? annotateRowImages(prev, result, file.name) : prev));
+      toast({
+        title: "Images Archive Loaded",
+        description:
+          result.skippedInvalidFiles.length > 0
+            ? `Extracted ${result.filesByName.size} valid image(s); skipped ${result.skippedInvalidFiles.length} unsupported/invalid file(s).`
+            : `Extracted ${result.filesByName.size} valid image(s) from "${file.name}".`,
+      });
+    } catch (err: any) {
+      setUploadedZipFile(null);
+      setZipExtractResult(null);
+      toast({
+        title: "ZIP Extraction Failed",
+        description: err?.message || "Could not read the uploaded ZIP archive.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsExtractingZip(false);
+    }
+  };
+
+  const handleRemoveZip = () => {
+    setUploadedZipFile(null);
+    setZipExtractResult(null);
+    if (zipInputRef.current) zipInputRef.current.value = "";
+    setParsedRows((prev) => (prev.length > 0 ? annotateRowImages(prev, null) : prev));
+  };
+
   // ─── 2. FILE UPLOAD & PARSING ──────────────────────────────────────────────
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -405,6 +673,11 @@ export function BulkUploadComponent({
         optionD: ["optiond", "optd", "opt4", "choiced", "choice4"],
         correctOption: ["correctoption", "correctanswer", "correct", "answer", "key"],
         explanation: ["explanation", "solution", "reasoning"],
+        imageUrl: ["questionimage", "question_image", "questionimages", "imageurl", "image_url", "imagefilename", "image_filename", "diagram", "figure", "image"],
+        optionAImage: ["optionaimage", "optiona_image", "option1image", "optaimage", "imagea", "option_a_image"],
+        optionBImage: ["optionbimage", "optionb_image", "option2image", "optbimage", "imageb", "option_b_image"],
+        optionCImage: ["optioncimage", "optionc_image", "option3image", "optcimage", "imagec", "option_c_image"],
+        optionDImage: ["optiondimage", "optiond_image", "option4image", "optdimage", "imaged", "option_d_image"],
         testcase_1_input: ["testcase1input", "testcase1", "testcase1in", "tc1input"],
         testcase_1_output: ["testcase1output", "testcase1expectedoutput", "testcase1expected", "tc1output"],
         testcase_2_input: ["testcase2input", "testcase2", "tc2input"],
@@ -797,11 +1070,30 @@ export function BulkUploadComponent({
           }
         }
 
+        const rowCleanType = String(mappedRow.type || mappedRow.questionType || "").toLowerCase().replace(/[\s_-]+/g, "");
+        const isTheoryRow =
+          rowCleanType === "theory" ||
+          rowCleanType === "descriptive" ||
+          rowCleanType === "subjective" ||
+          rowCleanType === "written";
+
         config.columns.forEach((col) => {
           const val = mappedRow[col.key];
           const isBlank = val === undefined || val === null || String(val).trim() === "";
 
+          // Support image-only question prompts, image-only options, and descriptive theory rows (no MCQ options required)
           if (col.required && isBlank) {
+            if (isTheoryRow && (col.key === "optionA" || col.key === "optionB" || col.key === "correctOption")) {
+              return;
+            }
+            if ((col.key === "title" || col.key === "questionText") && String(mappedRow.imageUrl || mappedRow.images || "").trim() !== "") {
+              return;
+            }
+            if (col.key === "optionA" && String(mappedRow.optionAImage || "").trim() !== "") return;
+            if (col.key === "optionB" && String(mappedRow.optionBImage || "").trim() !== "") return;
+            if (col.key === "optionC" && String(mappedRow.optionCImage || "").trim() !== "") return;
+            if (col.key === "optionD" && String(mappedRow.optionDImage || "").trim() !== "") return;
+
             errors.push({
               fieldKey: col.key,
               fieldLabel: col.label,
@@ -868,6 +1160,17 @@ export function BulkUploadComponent({
                     col.options.find((opt) => opt.toLowerCase() === "coding") ||
                     col.options.find((opt) => opt.toLowerCase() === "code");
                 }
+                // Theory / Descriptive / Written -> Theory
+                else if (
+                  cleanVal === "theory" ||
+                  cleanVal === "descriptive" ||
+                  cleanVal === "subjective" ||
+                  cleanVal === "written"
+                ) {
+                  matchedOption =
+                    col.options.find((opt) => opt.toLowerCase() === "theory") ||
+                    col.options.find((opt) => opt.toLowerCase() === "descriptive");
+                }
               }
 
               if (!matchedOption) {
@@ -904,12 +1207,16 @@ export function BulkUploadComponent({
         };
       });
 
-      setParsedRows(results);
+      const annotatedResults = supportsQuestionImages
+        ? annotateRowImages(results, zipExtractResult, uploadedZipFile?.name)
+        : results;
+
+      setParsedRows(annotatedResults);
       setCurrentStep("preview");
       setIsProcessing(false);
 
-      const validCount = results.filter((r) => r.isValid).length;
-      const invalidCount = results.length - validCount;
+      const validCount = annotatedResults.filter((r) => r.isValid).length;
+      const invalidCount = annotatedResults.length - validCount;
 
       if (invalidCount > 0) {
         toast({
@@ -937,8 +1244,8 @@ export function BulkUploadComponent({
   // ─── 3. ERROR REPORT EXPORT ────────────────────────────────────────────────
   const handleDownloadErrorReport = async () => {
     try {
-      const invalidRows = parsedRows.filter((r) => !r.isValid);
-      if (invalidRows.length === 0) {
+      const issueRows = parsedRows.filter((r) => !r.isValid || Boolean(r.imageMeta?.error));
+      if (issueRows.length === 0) {
         toast({ title: "No Errors", description: "All rows in this upload are valid." });
         return;
       }
@@ -951,11 +1258,16 @@ export function BulkUploadComponent({
       ];
 
       const reportData: any[][] = [];
-      invalidRows.forEach((item) => {
+      issueRows.forEach((item) => {
+        const rowValues = config.columns.map((c) => item.rawRow[c.key] || "");
         item.errors.forEach((err) => {
-          const rowValues = config.columns.map((c) => item.rawRow[c.key] || "");
           reportData.push([item.rowNumber, err.fieldLabel, err.message, ...rowValues]);
         });
+        (item.imageMeta?.fieldChecks || [])
+          .filter((fc) => Boolean(fc.error))
+          .forEach((fc) => {
+            reportData.push([item.rowNumber, fc.fieldKey, fc.error, ...rowValues]);
+          });
       });
 
       await downloadExcelWorkbook(
@@ -989,17 +1301,132 @@ export function BulkUploadComponent({
       return;
     }
 
+    const uploadedUrlByFilename = new Map<string, string>();
+    const failedUploadFilenames = new Set<string>();
+    const zipFilesToUpload = new Map<string, File>();
+
+    validRows.forEach((r) => {
+      (r.imageMeta?.fieldChecks || []).forEach((fc) => {
+        if (fc.status === "zip" && fc.matchedFile) {
+          const key = normalizeImageFilename(fc.matchedFile.name);
+          if (!zipFilesToUpload.has(key)) {
+            zipFilesToUpload.set(key, fc.matchedFile);
+          }
+        }
+      });
+    });
+
+    if (zipFilesToUpload.size > 0) {
+      setIsUploadingImages(true);
+      try {
+        const uniqueEntries = Array.from(zipFilesToUpload.entries());
+        const BATCH_SIZE = 5;
+        for (let i = 0; i < uniqueEntries.length; i += BATCH_SIZE) {
+          const chunk = uniqueEntries.slice(i, i + BATCH_SIZE);
+          const formData = new FormData();
+          chunk.forEach(([, file]) => formData.append("files", file));
+
+          const res = await fetch("/api/admin/questions/image", {
+            method: "POST",
+            body: formData,
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            chunk.forEach(([key]) => failedUploadFilenames.add(key));
+            continue;
+          }
+          const uploadedList = Array.isArray(data.uploads) ? data.uploads : [];
+          uploadedList.forEach((u: any) => {
+            if (u?.filename && u?.url) {
+              uploadedUrlByFilename.set(normalizeImageFilename(u.filename), String(u.url));
+            }
+          });
+          const errorList = Array.isArray(data.errors) ? data.errors : [];
+          errorList.forEach((e: any) => {
+            if (e?.filename) {
+              failedUploadFilenames.add(normalizeImageFilename(e.filename));
+            }
+          });
+        }
+      } finally {
+        setIsUploadingImages(false);
+      }
+    }
+
+    let withUploadedImageCount = 0;
+    let withoutImageCount = 0;
+    let skippedImageErrorCount = 0;
+
+    const preparedRows: ParsedRowResult[] = validRows.map((r) => {
+      const clonedRaw = { ...r.rawRow };
+      const checks = r.imageMeta?.fieldChecks || [];
+      if (checks.length === 0) {
+        withoutImageCount++;
+        return { ...r, rawRow: clonedRaw };
+      }
+
+      const resolvedQuestionUrls: string[] = [];
+      let rowHadValidImage = false;
+
+      // Clear broken fields first before repopulating resolved URLs per field
+      delete clonedRaw.images;
+      IMAGE_FIELD_KEYS.forEach((fk) => {
+        if (fk !== "imageUrl") {
+          delete clonedRaw[fk];
+        }
+      });
+      delete clonedRaw.imageUrl;
+      delete clonedRaw.image_url;
+
+      checks.forEach((fc) => {
+        let resolvedUrl: string | undefined;
+        if (fc.status === "url") {
+          resolvedUrl = fc.refValue;
+        } else if (fc.status === "zip" && fc.matchedFile) {
+          const key = normalizeImageFilename(fc.matchedFile.name);
+          resolvedUrl = uploadedUrlByFilename.get(key);
+        }
+
+        if (resolvedUrl) {
+          rowHadValidImage = true;
+          if (fc.fieldKey === "imageUrl") {
+            resolvedQuestionUrls.push(resolvedUrl);
+          } else {
+            clonedRaw[fc.fieldKey] = resolvedUrl;
+          }
+        } else {
+          skippedImageErrorCount++;
+        }
+      });
+
+      if (resolvedQuestionUrls.length > 0) {
+        clonedRaw.images = resolvedQuestionUrls;
+        clonedRaw.imageUrl = resolvedQuestionUrls[0];
+      }
+
+      if (rowHadValidImage) {
+        withUploadedImageCount++;
+      } else {
+        withoutImageCount++;
+      }
+
+      return { ...r, rawRow: clonedRaw };
+    });
+
+    const preparedRowMap = new Map<number, Record<string, any>>();
+    preparedRows.forEach((r) => preparedRowMap.set(r.rowNumber, r.rawRow));
+
     let payload: any[];
     if (config.mapGroupedPayload && config.groupByField) {
       const groupedForPayload = groupedModules
         .filter((g) => g.validRows.length > 0)
         .map((g) => ({
           groupKey: g.groupKey,
-          rows: g.validRows.map((r) => r.rawRow),
+          rows: g.validRows.map((r) => preparedRowMap.get(r.rowNumber) || r.rawRow),
         }));
       payload = config.mapGroupedPayload(groupedForPayload);
     } else {
-      payload = validRows.map((r, idx) => config.mapToPayload(r.rawRow, idx));
+      payload = preparedRows.map((r, idx) => config.mapToPayload(r.rawRow, idx));
     }
 
     if (isCodingModule) {
@@ -1037,11 +1464,17 @@ export function BulkUploadComponent({
       }
     } else {
       onImport(payload);
+      const imageSummary =
+        withUploadedImageCount > 0 || skippedImageErrorCount > 0
+          ? ` (${withUploadedImageCount} with diagrams, ${withoutImageCount} text-only${
+              skippedImageErrorCount > 0 ? `, ${skippedImageErrorCount} missing/invalid image(s) skipped` : ""
+            })`
+          : "";
       toast({
-        title: "Bulk Import Initiated",
+        title: "Bulk Import Completed",
         description: config.groupByField
-          ? `Imported ${payload.length} container(s) containing ${validRows.length} item(s).`
-          : `Imported ${payload.length} items for ${moduleTitle || config.displayName}.`,
+          ? `Imported ${payload.length} container(s) containing ${preparedRows.length} item(s)${imageSummary}.`
+          : `Imported ${payload.length} items for ${moduleTitle || config.displayName}${imageSummary}.`,
       });
       handleModalClose();
     }
@@ -1530,6 +1963,81 @@ export function BulkUploadComponent({
                 </div>
               )}
             </div>
+
+            {supportsQuestionImages && (
+              <div className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/50 space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-slate-100">
+                      Step 2B (Optional): Upload Question Images Archive (.zip)
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                      Required only if your spreadsheet references image filenames (e.g. Q001.png, Q002.jpg) instead of public image URLs.
+                    </p>
+                  </div>
+
+                  <input
+                    ref={zipInputRef}
+                    type="file"
+                    accept=".zip,application/zip,application/x-zip-compressed"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleZipUpload(f);
+                    }}
+                    className="hidden"
+                  />
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isExtractingZip}
+                      onClick={() => zipInputRef.current?.click()}
+                      className="h-8 px-3 text-xs font-semibold rounded-lg border-slate-300 dark:border-zinc-700 gap-1.5 cursor-pointer"
+                    >
+                      <ImagePlus className="h-3.5 w-3.5 text-blue-600" />
+                      <span>
+                        {isExtractingZip
+                          ? "Reading ZIP..."
+                          : uploadedZipFile
+                          ? "Replace ZIP"
+                          : "Attach Images ZIP"}
+                      </span>
+                    </Button>
+                    {uploadedZipFile && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleRemoveZip}
+                        className="h-8 px-2.5 text-xs font-semibold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                      >
+                        Remove
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {uploadedZipFile && zipExtractResult && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 px-2.5 py-0.5 rounded-full">
+                      {uploadedZipFile.name} • {zipExtractResult.filesByName.size} Valid Image(s)
+                    </span>
+                    {zipExtractResult.duplicateNames.length > 0 && (
+                      <span className="font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 px-2.5 py-0.5 rounded-full">
+                        {zipExtractResult.duplicateNames.length} duplicate filename(s) in ZIP
+                      </span>
+                    )}
+                    {zipExtractResult.skippedInvalidFiles.length > 0 && (
+                      <span className="font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-2.5 py-0.5 rounded-full">
+                        {zipExtractResult.skippedInvalidFiles.length} unsupported/invalid ZIP entry(s) ignored
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1585,6 +2093,63 @@ export function BulkUploadComponent({
             </div>
           </div>
 
+          {supportsQuestionImages && (imageStats.withValidImages > 0 || imageStats.issueCount > 0 || uploadedZipFile) && (
+            <div className="p-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/80 dark:bg-zinc-900/50 space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-slate-100">
+                    Image &amp; Diagram Reference Status
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    Valid diagrams upload to cloud storage on import. Missing or invalid image references do not block valid question text.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isExtractingZip}
+                    onClick={() => zipInputRef.current?.click()}
+                    className="h-8 px-3 text-xs font-semibold rounded-lg border-slate-300 dark:border-zinc-700 gap-1.5 cursor-pointer"
+                  >
+                    <ImagePlus className="h-3.5 w-3.5 text-blue-600" />
+                    <span>{uploadedZipFile ? "Update ZIP Archive" : "Attach Images ZIP"}</span>
+                  </Button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300 font-semibold">
+                  Matched / Valid URLs: {imageStats.withValidImages}
+                </span>
+                <span className="px-2.5 py-1 rounded-md bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-300 font-semibold">
+                  Without Images: {imageStats.withoutImages}
+                </span>
+                {imageStats.missingFiles > 0 && (
+                  <span className="px-2.5 py-1 rounded-md bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300 font-semibold">
+                    Missing ZIP Images: {imageStats.missingFiles}
+                  </span>
+                )}
+                {imageStats.invalidFormats > 0 && (
+                  <span className="px-2.5 py-1 rounded-md bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 font-semibold">
+                    Invalid Formats: {imageStats.invalidFormats}
+                  </span>
+                )}
+                {imageStats.invalidUrls > 0 && (
+                  <span className="px-2.5 py-1 rounded-md bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 font-semibold">
+                    Invalid URLs: {imageStats.invalidUrls}
+                  </span>
+                )}
+                {imageStats.duplicateRefs > 0 && (
+                  <span className="px-2.5 py-1 rounded-md bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300 font-semibold">
+                    Duplicate Image Refs: {imageStats.duplicateRefs}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
             <div className="flex items-center gap-2 flex-wrap">
               {config.groupByField && (
@@ -1635,7 +2200,7 @@ export function BulkUploadComponent({
               </Tabs>
             </div>
 
-            {invalidCount > 0 && (
+            {(invalidCount > 0 || imageStats.issueCount > 0) && (
               <Button
                 type="button"
                 variant="outline"
@@ -1749,6 +2314,21 @@ export function BulkUploadComponent({
                                         Row #{r.rowNumber}: {r.errors.map((e) => e.message).join(", ")}
                                       </p>
                                     )}
+                                    {r.imageMeta?.error && (
+                                      <p className="text-[11px] text-amber-700 dark:text-amber-400 font-medium">
+                                        Image Note: {r.imageMeta.error}
+                                      </p>
+                                    )}
+                                    {r.imageMeta?.status === "zip" && (
+                                      <span className="inline-block text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded">
+                                        ZIP Image Matched: {r.imageMeta.refValue}
+                                      </span>
+                                    )}
+                                    {r.imageMeta?.status === "url" && (
+                                      <span className="inline-block text-[10px] font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 px-2 py-0.5 rounded">
+                                        Image URL Valid
+                                      </span>
+                                    )}
                                   </div>
                                 </div>
 
@@ -1841,6 +2421,37 @@ export function BulkUploadComponent({
                                     <p className="text-[10px] text-red-600 font-medium leading-tight whitespace-normal">
                                       {cellErr.message}
                                     </p>
+                                  </div>
+                                ) : (col.key === "imageUrl" || col.key.endsWith("Image")) && (rowItem.imageMeta?.fieldChecks || []).some((fc) => fc.fieldKey === col.key) ? (
+                                  <div className="space-y-0.5">
+                                    <span className="text-slate-900 dark:text-slate-100 block truncate">
+                                      {cellVal !== undefined && cellVal !== "" ? String(cellVal) : "-"}
+                                    </span>
+                                    {(() => {
+                                      const fieldChecks = (rowItem.imageMeta?.fieldChecks || []).filter((fc) => fc.fieldKey === col.key);
+                                      const errText = fieldChecks.map((fc) => fc.error).filter(Boolean).join(" ");
+                                      const warnText = fieldChecks.map((fc) => fc.warning).filter(Boolean).join(" ");
+                                      if (errText) {
+                                        return (
+                                          <p className="text-[10px] text-amber-700 dark:text-amber-400 font-medium leading-tight whitespace-normal">
+                                            {errText}
+                                          </p>
+                                        );
+                                      }
+                                      if (warnText) {
+                                        return (
+                                          <p className="text-[10px] text-amber-600 font-medium leading-tight whitespace-normal">
+                                            {warnText}
+                                          </p>
+                                        );
+                                      }
+                                      const hasZip = fieldChecks.some((fc) => fc.status === "zip");
+                                      return (
+                                        <p className="text-[10px] text-emerald-600 font-medium leading-tight whitespace-normal">
+                                          {hasZip ? "Matched in ZIP" : "Valid URL"}
+                                        </p>
+                                      );
+                                    })()}
                                   </div>
                                 ) : (
                                   <span className="text-slate-900 dark:text-slate-100">
@@ -2203,20 +2814,20 @@ export function BulkUploadComponent({
                 type="button"
                 variant="outline"
                 onClick={() => handleConfirmImport(true)}
-                disabled={validCount === 0}
+                disabled={validCount === 0 || isUploadingImages}
                 className="h-10 px-4 text-xs font-semibold border-blue-400 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/20 rounded-xl"
               >
-                Import {validCount} Valid Only
+                {isUploadingImages ? "Uploading Images..." : `Import ${validCount} Valid Only`}
               </Button>
             )}
 
             <Button
               type="button"
               onClick={() => handleConfirmImport(false)}
-              disabled={validCount === 0}
+              disabled={validCount === 0 || isUploadingImages}
               className="h-10 px-6 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl"
             >
-              Confirm & Import ({validCount} Records)
+              {isUploadingImages ? "Uploading Images..." : `Confirm & Import (${validCount} Records)`}
             </Button>
           </div>
         </>
