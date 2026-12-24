@@ -66,10 +66,6 @@ const nextConfig: NextConfig = {
         source: "/auth/callback",
         destination: "/api/auth/callback",
       },
-      {
-        source: "/supabase-api/:path*",
-        destination: `${supabaseTarget}/:path*`,
-      },
     ];
   },
 
