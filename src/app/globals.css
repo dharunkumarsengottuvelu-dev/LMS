@@ -110,7 +110,7 @@
 
 :root {
   --container-max-width: 1536px;
-  --container-padding: clamp(1rem, 2.5vw, 2rem);
+  --container-padding: clamp(0.75rem, 2.5vw, 2rem);
   --header-height: 68px;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
@@ -283,40 +283,33 @@ body {
   padding-right: var(--container-padding);
 }
 
-/* MNC Typography System */
+/* Container Query Utilities for Component-Level Responsiveness */
+.lms-cq-container {
+  container-type: inline-size;
+}
+
+/* MNC Fluid Typography System */
 @layer base {
   h1, .h1 {
-    font-size: 2rem;
+    font-size: clamp(1.5rem, 1.25rem + 1.5vw, 2.75rem);
     line-height: 1.2;
     font-weight: 700;
     letter-spacing: -0.025em;
     color: var(--color-foreground);
   }
-
-  @media (min-width: 768px) {
-    h1, .h1 {
-      font-size: 2.5rem;
-    }
-  }
 }
 
 @layer base {
   h2, .h2 {
-    font-size: 1.5rem;
+    font-size: clamp(1.25rem, 1.1rem + 1vw, 2rem);
     line-height: 1.3;
     font-weight: 700;
     letter-spacing: -0.02em;
     color: var(--color-foreground);
   }
 
-  @media (min-width: 768px) {
-    h2, .h2 {
-      font-size: 1.875rem;
-    }
-  }
-
   h3, .h3 {
-    font-size: 1.125rem;
+    font-size: clamp(1.0625rem, 1rem + 0.4vw, 1.35rem);
     line-height: 1.4;
     font-weight: 600;
     letter-spacing: -0.015em;
@@ -324,7 +317,7 @@ body {
   }
 
   h4, .h4 {
-    font-size: 1rem;
+    font-size: clamp(0.9375rem, 0.9rem + 0.25vw, 1.125rem);
     line-height: 1.4;
     font-weight: 600;
     color: var(--color-foreground);

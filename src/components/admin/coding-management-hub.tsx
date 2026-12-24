@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
+import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Loading } from "@/components/ui/loading";
@@ -31,11 +32,23 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { CodingProblemCreator } from "@/components/admin/coding-problem-creator";
-import { SqlProblemCreator } from "@/components/admin/sql-problem-creator";
-import { SqlBulkUploadModal } from "@/components/admin/sql-bulk-upload-modal";
+const CodingProblemCreator = dynamic(
+  () => import("@/components/admin/coding-problem-creator").then((m) => m.CodingProblemCreator),
+  { ssr: false }
+);
+const SqlProblemCreator = dynamic(
+  () => import("@/components/admin/sql-problem-creator").then((m) => m.SqlProblemCreator),
+  { ssr: false }
+);
+const SqlBulkUploadModal = dynamic(
+  () => import("@/components/admin/sql-bulk-upload-modal").then((m) => m.SqlBulkUploadModal),
+  { ssr: false }
+);
 import { CodingProblemsService } from "@/services/coding-problems.service";
-import { BulkUploadModal } from "@/components/admin/bulk-upload";
+const BulkUploadModal = dynamic(
+  () => import("@/components/admin/bulk-upload").then((m) => m.BulkUploadModal),
+  { ssr: false }
+);
 import type { CodingProblem } from "@/types/coding";
 import type { ExtendedCodingProblem } from "@/data/coding-problems-data";
 import { toast } from "sonner";
