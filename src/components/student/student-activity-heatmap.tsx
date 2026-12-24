@@ -114,6 +114,7 @@ export function StudentActivityHeatmap({
 
   // Hover Tooltip state
   const [hoveredDay, setHoveredDay] = useState<DayActivityData | null>(null);
+  const closeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [tooltipPos, setTooltipPos] = useState<{ x: number; y: number; arrowLeft: number } | null>(null);
   const gridContainerRef = useRef<HTMLDivElement>(null);
 
@@ -262,6 +263,10 @@ export function StudentActivityHeatmap({
     e: React.MouseEvent<HTMLDivElement>,
     day: DayActivityData
   ) => {
+    if (closeTimeoutRef.current) {
+      clearTimeout(closeTimeoutRef.current);
+      closeTimeoutRef.current = null;
+    }
     if (!gridContainerRef.current) return;
     const containerRect = gridContainerRef.current.getBoundingClientRect();
     const cellRect = e.currentTarget.getBoundingClientRect();
@@ -287,8 +292,14 @@ export function StudentActivityHeatmap({
   };
 
   const handleCellMouseLeave = () => {
-    setHoveredDay(null);
-    setTooltipPos(null);
+    if (closeTimeoutRef.current) {
+      clearTimeout(closeTimeoutRef.current);
+    }
+    closeTimeoutRef.current = setTimeout(() => {
+      setHoveredDay(null);
+      setTooltipPos(null);
+      closeTimeoutRef.current = null;
+    }, 180);
   };
 
   // Color intensities based on real activity count and performance (Levels 0 to 5)
@@ -506,11 +517,18 @@ export function StudentActivityHeatmap({
 
           return (
             <div
-              className="absolute z-50 pointer-events-none -translate-y-full mb-2 transition-all duration-75"
+              className="absolute z-50 pointer-events-auto -translate-y-full mb-2 transition-all duration-75"
               style={{
                 left: `${tooltipPos.x}px`,
                 top: `${tooltipPos.y}px`,
               }}
+              onMouseEnter={() => {
+                if (closeTimeoutRef.current) {
+                  clearTimeout(closeTimeoutRef.current);
+                  closeTimeoutRef.current = null;
+                }
+              }}
+              onMouseLeave={handleCellMouseLeave}
             >
               <div className="w-[280px] bg-white text-slate-900 rounded-xl border border-slate-200 shadow-[0_12px_36px_rgba(0,0,0,0.14)] p-3.5 space-y-2.5 relative">
                 {/* Tooltip Header / Summary */}
