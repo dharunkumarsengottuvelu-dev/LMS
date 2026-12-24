@@ -161,18 +161,19 @@ export function LiveInspectionHub({ examId }: { examId: string }) {
   return (
     <div className="space-y-3 h-full flex flex-col min-h-0">
       <PageHeader
-        className="p-3 sm:p-4 mb-0 rounded-xl shadow-xs"
+        className="p-3 sm:p-4 mb-4 rounded-xl shadow-xs"
         title={
           <div className="flex items-center gap-2.5">
             <span className="text-lg sm:text-xl font-bold tracking-tight">Live Exam Proctoring Hub</span>
-            <Badge className="bg-[#16A34A] hover:bg-[#16A34A] text-white gap-1.5 px-2 py-0.5 text-[11px] font-semibold">
-              <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" /> LIVE MONITORING
+            <Badge className="bg-[#16A34A] hover:bg-[#16A34A] text-white gap-1.5 px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap tracking-normal">
+              <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse shrink-0" />
+              <span>LIVE MONITORING</span>
             </Badge>
           </div>
         }
         backAction={{ href: "/admin/tests", label: "Back to Tests" }}
         actions={
-          <div className="flex items-center gap-2 sm:gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
             <div className="flex items-center bg-white dark:bg-[#18181B] border border-[#E5E7EB] dark:border-[#27272A] rounded-lg p-0.5">
               <Button
                 onClick={() => setActiveTab("summary")}
@@ -223,39 +224,39 @@ export function LiveInspectionHub({ examId }: { examId: string }) {
       {activeTab === "summary" && (
         <div className="space-y-3 overflow-y-auto flex-1 min-h-0 pr-0.5">
           {/* Top KPI Metrics Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 sm:gap-2.5">
-            <Card className="bg-white dark:bg-[#18181B] border border-[#E5E7EB] dark:border-[#27272A] p-2.5 px-3 rounded-xl shadow-xs">
-              <p className="text-[10px] font-bold text-[#6B7280] uppercase tracking-wide">Total Warnings</p>
-              <p className="text-xl font-extrabold text-[#111827] dark:text-[#FAFAFA] mt-0.5">{totalWarnings}</p>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-7 gap-3 items-stretch">
+            <Card className="bg-white dark:bg-[#18181B] border border-[#E2E8F0] dark:border-[#27272A] p-3.5 rounded-xl shadow-2xs h-full flex flex-col justify-between">
+              <p className="text-[10px] font-bold text-[#64748B] uppercase tracking-wide">Total Warnings</p>
+              <p className="text-xl font-extrabold text-[#111827] dark:text-[#FAFAFA] mt-1">{totalWarnings}</p>
             </Card>
 
-            <Card className="bg-white dark:bg-[#18181B] border border-[#E5E7EB] dark:border-[#27272A] p-2.5 px-3 rounded-xl shadow-xs">
-              <p className="text-[10px] font-bold text-[#6B7280] uppercase tracking-wide">Face Not Detected</p>
-              <p className="text-xl font-extrabold text-[#D97706] mt-0.5">{faceNotDetectedEvents}</p>
+            <Card className="bg-white dark:bg-[#18181B] border border-[#E2E8F0] dark:border-[#27272A] p-3.5 rounded-xl shadow-2xs h-full flex flex-col justify-between">
+              <p className="text-[10px] font-bold text-[#64748B] uppercase tracking-wide">Face Not Detected</p>
+              <p className="text-xl font-extrabold text-[#D97706] mt-1">{faceNotDetectedEvents}</p>
             </Card>
 
-            <Card className="bg-white dark:bg-[#18181B] border border-[#E5E7EB] dark:border-[#27272A] p-2.5 px-3 rounded-xl shadow-xs">
-              <p className="text-[10px] font-bold text-[#6B7280] uppercase tracking-wide">Multiple Faces</p>
-              <p className="text-xl font-extrabold text-[#DC2626] mt-0.5">{multipleFaceEvents}</p>
+            <Card className="bg-white dark:bg-[#18181B] border border-[#E2E8F0] dark:border-[#27272A] p-3.5 rounded-xl shadow-2xs h-full flex flex-col justify-between">
+              <p className="text-[10px] font-bold text-[#64748B] uppercase tracking-wide">Multiple Faces</p>
+              <p className="text-xl font-extrabold text-[#DC2626] mt-1">{multipleFaceEvents}</p>
             </Card>
 
-            <Card className="bg-white dark:bg-[#18181B] border border-[#E5E7EB] dark:border-[#27272A] p-2.5 px-3 rounded-xl shadow-xs">
-              <p className="text-[10px] font-bold text-[#6B7280] uppercase tracking-wide">Looking Away</p>
-              <p className="text-xl font-extrabold text-[#2563EB] mt-0.5">{lookingAwayEvents}</p>
+            <Card className="bg-white dark:bg-[#18181B] border border-[#E2E8F0] dark:border-[#27272A] p-3.5 rounded-xl shadow-2xs h-full flex flex-col justify-between">
+              <p className="text-[10px] font-bold text-[#64748B] uppercase tracking-wide">Looking Away</p>
+              <p className="text-xl font-extrabold text-[#2563EB] mt-1">{lookingAwayEvents}</p>
             </Card>
 
-            <Card className="bg-white dark:bg-[#18181B] border border-[#E5E7EB] dark:border-[#27272A] p-2.5 px-3 rounded-xl shadow-xs">
-              <p className="text-[10px] font-bold text-[#6B7280] uppercase tracking-wide">Camera Disconnects</p>
-              <p className="text-xl font-extrabold text-[#DC2626] mt-0.5">{cameraDisconnectEvents}</p>
+            <Card className="bg-white dark:bg-[#18181B] border border-[#E2E8F0] dark:border-[#27272A] p-3.5 rounded-xl shadow-2xs h-full flex flex-col justify-between">
+              <p className="text-[10px] font-bold text-[#64748B] uppercase tracking-wide">Camera Disconnects</p>
+              <p className="text-xl font-extrabold text-[#DC2626] mt-1">{cameraDisconnectEvents}</p>
             </Card>
 
-            <Card className="bg-white dark:bg-[#18181B] border border-[#E5E7EB] dark:border-[#27272A] p-2.5 px-3 rounded-xl shadow-xs">
-              <p className="text-[10px] font-bold text-[#6B7280] uppercase tracking-wide">Critical Violations</p>
-              <p className="text-xl font-extrabold text-[#DC2626] mt-0.5">{criticalViolations}</p>
+            <Card className="bg-white dark:bg-[#18181B] border border-[#E2E8F0] dark:border-[#27272A] p-3.5 rounded-xl shadow-2xs h-full flex flex-col justify-between">
+              <p className="text-[10px] font-bold text-[#64748B] uppercase tracking-wide">Critical Violations</p>
+              <p className="text-xl font-extrabold text-[#DC2626] mt-1">{criticalViolations}</p>
             </Card>
 
-            <Card className="bg-white dark:bg-[#18181B] border border-[#E5E7EB] dark:border-[#27272A] p-2.5 px-3 rounded-xl shadow-xs flex flex-col justify-between">
-              <p className="text-[10px] font-bold text-[#6B7280] uppercase tracking-wide">Overall Risk</p>
+            <Card className="bg-white dark:bg-[#18181B] border border-[#E2E8F0] dark:border-[#27272A] p-3.5 rounded-xl shadow-2xs h-full flex flex-col justify-between">
+              <p className="text-[10px] font-bold text-[#64748B] uppercase tracking-wide">Overall Risk</p>
               <div>
                 <Badge
                   className={`mt-1 text-[11px] font-bold px-2 py-0.5 ${

@@ -48,78 +48,39 @@ export async function GET(request: NextRequest) {
     ].filter(Boolean) as string[]));
 
     const attemptsMap = new Map<string, any>();
+    const attemptsListMap = new Map<string, any[]>();
 
     if (studentIds.length > 0) {
-      const orFilter = studentIds.map(id => `student_id.eq.${id},user_id.eq.${id}`).join(",");
+      const { data: attemptsData, error: attemptsError } = await adminClient
+        .from("assessment_attempts")
+        .select("*")
+        .in("student_id", studentIds)
+        .order("submitted_at", { ascending: false });
 
-      const [attRes, subRes, testAttRes] = await Promise.allSettled([
-        adminClient
-          .from("assessment_attempts")
-          .select("*")
-          .or(orFilter)
-          .order("submitted_at", { ascending: false }),
-        adminClient
-          .from("assessment_submissions")
-          .select("*")
-          .or(orFilter)
-          .order("submitted_at", { ascending: false }),
-        adminClient
-          .from("test_attempts")
-          .select("*")
-          .or(orFilter)
-          .order("submitted_at", { ascending: false }),
-      ]);
-
-      if (attRes.status === "fulfilled" && !attRes.value.error) {
-        (attRes.value.data || []).forEach((att: any) => {
-          const testKey = att.assessment_id || att.test_id;
-          if (testKey && !attemptsMap.has(testKey)) {
-            attemptsMap.set(testKey, {
-              ...att,
-              isCompleted: att.status === "submitted" || att.status === "auto_submitted" || att.status === "completed" || att.score !== undefined,
-              score: att.score ?? att.marks_obtained,
-              totalMarks: att.total_marks,
-              percentage: att.percentage ?? (att.total_marks && att.score ? Math.round((att.score / att.total_marks) * 100) : undefined),
-            });
-          }
-        });
-      } else if (attRes.status === "rejected" || attRes.value?.error) {
-        console.warn("Could not query assessment_attempts:", attRes.status === "rejected" ? attRes.reason : attRes.value.error);
+      if (attemptsError) {
+        return NextResponse.json(
+          { error: `Failed to load assessment attempts: ${attemptsError.message}` },
+          { status: 500 }
+        );
       }
 
-      if (subRes.status === "fulfilled" && !subRes.value.error) {
-        (subRes.value.data || []).forEach((sub: any) => {
-          const testKey = sub.assessment_id || sub.test_id;
-          if (testKey && !attemptsMap.has(testKey)) {
-            attemptsMap.set(testKey, {
-              ...sub,
-              isCompleted: true,
-              score: sub.score ?? sub.marks_obtained,
-              totalMarks: sub.total_marks ?? sub.max_marks,
-              percentage: sub.percentage ?? (sub.total_marks && sub.score ? Math.round((sub.score / sub.total_marks) * 100) : undefined),
-            });
-          }
-        });
-      } else if (subRes.status === "rejected" || subRes.value?.error) {
-        console.warn("Could not query assessment_submissions:", subRes.status === "rejected" ? subRes.reason : subRes.value.error);
-      }
-
-      if (testAttRes.status === "fulfilled" && !testAttRes.value.error) {
-        (testAttRes.value.data || []).forEach((att: any) => {
-          const testKey = att.test_id || att.assessment_id;
-          if (testKey && !attemptsMap.has(testKey)) {
-            attemptsMap.set(testKey, {
-              ...att,
-              isCompleted: att.status === "completed" || att.status === "submitted" || att.score !== undefined,
-              score: att.score ?? att.marks_obtained,
-              totalMarks: att.total_marks,
-              percentage: att.percentage ?? (att.total_marks && att.score ? Math.round((att.score / att.total_marks) * 100) : undefined),
-            });
-          }
-        });
-      } else if (testAttRes.status === "rejected" || testAttRes.value?.error) {
-        console.warn("Could not query test_attempts:", testAttRes.status === "rejected" ? testAttRes.reason : testAttRes.value.error);
-      }
+      (attemptsData || []).forEach((att: any) => {
+        const testKey = att.assessment_id || att.test_id;
+        if (!testKey) return;
+        const list = attemptsListMap.get(testKey) || [];
+        list.push(att);
+        attemptsListMap.set(testKey, list);
+        const isSub = att.status === "submitted" || att.status === "auto_submitted" || att.status === "completed";
+        if (!attemptsMap.has(testKey) || isSub) {
+          attemptsMap.set(testKey, {
+            ...att,
+            isCompleted: isSub,
+            score: att.score ?? att.marks_obtained,
+            totalMarks: att.total_marks,
+            percentage: att.percentage ?? (att.total_marks && att.score ? Math.round((att.score / att.total_marks) * 100) : undefined),
+          });
+        }
+      });
     }
 
     const mappedTests: any[] = [];
@@ -168,7 +129,24 @@ export async function GET(request: NextRequest) {
 
       if (isVisible) {
         const attempt = attemptsMap.get(a.id);
-        const isCompleted = Boolean(attempt && (attempt.isCompleted || attempt.status === "submitted" || attempt.status === "completed" || attempt.status === "Submitted" || attempt.status === "Auto-Submitted"));
+        const allAttempts = attemptsListMap.get(a.id) || [];
+        const submittedAttempts = allAttempts.filter((att: any) =>
+          ["submitted", "auto_submitted", "completed"].includes(String(att.status || "").toLowerCase())
+        );
+        const hasInProgress = allAttempts.some((att: any) => String(att.status || "").toLowerCase() === "in_progress");
+        const attemptsUsed = submittedAttempts.length;
+        const maxAttempts = Number(
+          (a.proctoring_config as any)?.maxAttempts ??
+          meta.maxAttempts ??
+          meta.proctoring?.maxAttempts ??
+          1
+        );
+        const retestAllowed = Boolean(
+          submittedAttempts[0]?.retest_allowed || submittedAttempts[0]?.answers?.retestAllowed
+        );
+        const allAttemptsUsed = maxAttempts > 0 && attemptsUsed >= maxAttempts && !retestAllowed;
+        const canRetake = attemptsUsed > 0 && !allAttemptsUsed && !hasInProgress;
+        const isCompleted = allAttemptsUsed && !hasInProgress;
 
         let scheduledDisplay = "Available Anytime (On-Demand)";
         if (meta.scheduleMode === "open" || (!meta.date && !meta.startDate && !a.scheduled_at && !a.available_from)) {
@@ -204,7 +182,12 @@ export async function GET(request: NextRequest) {
           duration: a.duration_minutes || a.duration || meta.duration || 60,
           totalQuestions: totalQCount,
           totalMarks: totalMaxMarks,
-          status: isCompleted ? "completed" : isLive ? "live" : "upcoming",
+          status: isCompleted ? "completed" : hasInProgress ? "in_progress" : isLive ? "live" : "upcoming",
+          attemptsUsed,
+          maxAttempts,
+          hasInProgress,
+          canRetake,
+          allAttemptsUsed,
           score: earnedScore,
           percentage: calculatedPercentage,
           maxScore: totalMaxMarks,

@@ -5,6 +5,7 @@ import { getErrorMessage, normalizeQuestionImages } from "@/lib/utils";
 import { getStudentBatchAccess, isContentVisibleToStudent } from "@/lib/auth/batch-access";
 import { dispatchLMSEvent } from "@/lib/notifications/dispatcher";
 import { isPracticeAssessment } from "@/lib/module-isolation";
+import { resolveStudentProfile } from "@/lib/auth/student-profile";
 
 export async function GET(
   request: NextRequest,
@@ -147,7 +148,8 @@ export async function GET(
         marks: Number(q.marks) || (resolvedType === "coding" ? 10 : resolvedType === "theory" ? 5 : 1),
         section: resolvedSection,
         difficulty: q.difficulty || "medium",
-        language: resolvedType === "coding" ? (q.language || (typeof q.starterCode === "object" ? Object.keys(q.starterCode)[0] : "java")) : undefined,
+        language: resolvedType === "coding" ? (q.language || (typeof q.starterCode === "object" && q.starterCode !== null ? Object.keys(q.starterCode)[0] : "java")) : undefined,
+        allowedLanguages: resolvedType === "coding" ? (q.allowedLanguages || q.allowed_languages || (typeof q.starterCode === "object" && q.starterCode !== null ? Object.keys(q.starterCode) : undefined)) : undefined,
         inputFormat: resolvedType === "coding" ? (q.inputFormat || q.input_format || "") : undefined,
         outputFormat: resolvedType === "coding" ? (q.outputFormat || q.output_format || "") : undefined,
         constraints: resolvedType === "coding" ? (q.constraints || "") : undefined,
@@ -196,6 +198,7 @@ export async function GET(
       description: assessment.description || meta.instructions || "",
       duration: duration,
       maxMarks: maxMarks,
+      showResultsAfterSubmit: meta.showResultsAfterSubmit !== false,
       totalQuestions: mappedQuestions.length,
       scheduleMode: meta.scheduleMode || "open",
       date: meta.date || "",
@@ -225,12 +228,188 @@ export async function GET(
       },
     };
 
+    // 4. Resolve student profile ID (assessment_attempts.student_id -> profiles.id)
+    let { data: studentProfile } = await adminClient
+      .from("profiles")
+      .select("id")
+      .or(`user_id.eq.${user.id},id.eq.${user.id}${user.email ? `,email.eq.${user.email}` : ""}`)
+      .maybeSingle();
+    if (!studentProfile) {
+      const { data: created } = await adminClient
+        .from("profiles")
+        .insert({ id: user.id, user_id: user.id, email: user.email, role: "student", status: "active" })
+        .select("id")
+        .maybeSingle();
+      studentProfile = created;
+    }
+    const studentId = studentProfile?.id || user.id;
+
+    const { data: attempts } = await adminClient
+      .from("assessment_attempts")
+      .select("*")
+      .eq("assessment_id", id)
+      .eq("student_id", studentId)
+      .order("created_at", { ascending: false });
+
+    const inProgressAttempt = (attempts || []).find((a: any) => a.status === "in_progress");
+    const latestSubmitted = (attempts || []).find(
+      (a: any) => a.status === "submitted" || a.status === "auto_submitted"
+    );
+    const retestAllowed = Boolean(
+      latestSubmitted?.retest_allowed || latestSubmitted?.answers?.retestAllowed
+    );
+    const alreadySubmitted = Boolean(latestSubmitted && !retestAllowed && !inProgressAttempt);
+
+    const durationMinutes = Number(assessment.duration_minutes || meta.duration || 60);
+    let activeAttempt: any = null;
+    if (inProgressAttempt) {
+      const startedMs = inProgressAttempt.started_at
+        ? new Date(inProgressAttempt.started_at).getTime()
+        : Date.now();
+      const elapsedSec = Math.max(0, Math.floor((Date.now() - startedMs) / 1000));
+      const remainingSeconds = Math.max(0, durationMinutes * 60 - elapsedSec);
+      activeAttempt = {
+        id: inProgressAttempt.id,
+        answers: inProgressAttempt.answers?.savedAnswers || inProgressAttempt.answers || {},
+        startedAt: inProgressAttempt.started_at,
+        remainingSeconds,
+        tabSwitchCount: inProgressAttempt.tab_switch_count || 0,
+        proctoringFlags: inProgressAttempt.proctoring_flags || [],
+      };
+    }
+
     return NextResponse.json({
       test: testInfo,
       questions: mappedQuestions,
+      activeAttempt,
+      alreadySubmitted,
+      retestAllowed,
     });
   } catch (error) {
     console.error("GET /api/student/tests/[id] error:", error);
+    return NextResponse.json({ error: getErrorMessage(error) }, { status: 500 });
+  }
+}
+
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await params;
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const body = await request.json();
+    const { answers = {}, tabSwitchCount, proctoringFlags } = body;
+
+    const adminClient = createAdminClient();
+    let { data: profile } = await adminClient
+      .from("profiles")
+      .select("id")
+      .or(`user_id.eq.${user.id},id.eq.${user.id}${user.email ? `,email.eq.${user.email}` : ""}`)
+      .maybeSingle();
+    if (!profile) {
+      const { data: created } = await adminClient
+        .from("profiles")
+        .insert({ id: user.id, user_id: user.id, email: user.email, role: "student", status: "active" })
+        .select("id")
+        .maybeSingle();
+      profile = created;
+    }
+    if (!profile?.id) {
+      return NextResponse.json(
+        { error: "Student profile could not be resolved." },
+        { status: 500 }
+      );
+    }
+
+    const studentId = profile.id;
+
+    const { data: attempts } = await adminClient
+      .from("assessment_attempts")
+      .select("*")
+      .eq("assessment_id", id)
+      .eq("student_id", studentId)
+      .order("created_at", { ascending: false });
+
+    const inProgress = (attempts || []).find((a: any) => a.status === "in_progress");
+    const latestSubmitted = (attempts || []).find(
+      (a: any) => a.status === "submitted" || a.status === "auto_submitted"
+    );
+    const retestAllowed = Boolean(
+      latestSubmitted?.retest_allowed || latestSubmitted?.answers?.retestAllowed
+    );
+
+    if (latestSubmitted && !retestAllowed && !inProgress) {
+      return NextResponse.json(
+        { error: "Attempt already submitted" },
+        { status: 409 }
+      );
+    }
+
+    if (inProgress) {
+      const mergedAnswers = {
+        ...(inProgress.answers?.savedAnswers || {}),
+        ...answers,
+      };
+      const updatePayload: any = {
+        answers: {
+          ...(inProgress.answers || {}),
+          savedAnswers: mergedAnswers,
+        },
+        updated_at: new Date().toISOString(),
+      };
+      if (typeof tabSwitchCount === "number") {
+        updatePayload.tab_switch_count = tabSwitchCount;
+      }
+      if (Array.isArray(proctoringFlags)) {
+        updatePayload.proctoring_flags = proctoringFlags;
+      }
+      const { error: updateErr } = await adminClient
+        .from("assessment_attempts")
+        .update(updatePayload)
+        .eq("id", inProgress.id);
+
+      if (updateErr) {
+        return NextResponse.json({ error: updateErr.message }, { status: 500 });
+      }
+      return NextResponse.json({ saved: true, attemptId: inProgress.id });
+    }
+
+    const insertPayload: any = {
+      assessment_id: id,
+      student_id: studentId,
+      status: "in_progress",
+      score: 0,
+      started_at: new Date().toISOString(),
+      answers: {
+        savedAnswers: answers,
+        ...(latestSubmitted ? { retestOfAttemptId: latestSubmitted.id } : {}),
+      },
+      tab_switch_count: typeof tabSwitchCount === "number" ? tabSwitchCount : 0,
+      proctoring_flags: Array.isArray(proctoringFlags) ? proctoringFlags : [],
+    };
+
+    const { data: created, error: insertErr } = await adminClient
+      .from("assessment_attempts")
+      .insert(insertPayload)
+      .select("id")
+      .maybeSingle();
+
+    if (insertErr) {
+      return NextResponse.json({ error: insertErr.message }, { status: 500 });
+    }
+
+    return NextResponse.json({ saved: true, attemptId: created?.id });
+  } catch (error) {
+    console.error("PATCH /api/student/tests/[id] error:", error);
     return NextResponse.json({ error: getErrorMessage(error) }, { status: 500 });
   }
 }
@@ -260,14 +439,51 @@ export async function POST(
 
     const adminClient = createAdminClient();
 
-    // 1. Resolve student profile
-    const { data: profile } = await adminClient
-      .from("profiles")
-      .select("id, user_id, first_name, last_name, email, department")
-      .eq("user_id", user.id)
-      .maybeSingle();
+    // 1. Resolve student profile (assessment_attempts.student_id -> profiles.id)
+    const { profile, error: profileError } = await resolveStudentProfile(adminClient, user);
 
-    const studentId = profile?.id || user.id;
+    if (!profile?.id) {
+      return NextResponse.json(
+        { error: `Student profile could not be resolved${profileError ? `: ${profileError}` : "."}` },
+        { status: 500 }
+      );
+    }
+
+    const studentId = profile.id;
+    console.log("POST /api/student/tests/[id] resolved:", {
+      authUserId: user.id,
+      email: user.email,
+      profileId: profile?.id,
+      studentId,
+    });
+
+    // 1b. Check existing attempts for in_progress restore or already-submitted lock
+    const { data: existingAttempts } = await adminClient
+      .from("assessment_attempts")
+      .select("*")
+      .eq("assessment_id", id)
+      .eq("student_id", studentId)
+      .order("created_at", { ascending: false });
+
+    const inProgressAttempt = (existingAttempts || []).find((a: any) => a.status === "in_progress");
+    const latestSubmitted = (existingAttempts || []).find(
+      (a: any) => a.status === "submitted" || a.status === "auto_submitted"
+    );
+    const retestAllowed = Boolean(
+      latestSubmitted?.retest_allowed || latestSubmitted?.answers?.retestAllowed
+    );
+
+    if (latestSubmitted && !retestAllowed && !inProgressAttempt) {
+      return NextResponse.json(
+        { error: "This assessment has already been submitted and cannot be reopened." },
+        { status: 409 }
+      );
+    }
+
+    // Merge saved answers if request answers is empty (e.g. timer expiry / reconnect)
+    const savedAnswers = inProgressAttempt?.answers?.savedAnswers || {};
+    const effectiveAnswers =
+      answers && Object.keys(answers).length > 0 ? answers : savedAnswers;
 
     // 2. Fetch assessment to calculate score
     const { data: assessment } = await adminClient
@@ -296,7 +512,7 @@ export async function POST(
       const qMarks = Number(q.marks) || 1;
       totalMarks += qMarks;
 
-      const studentAns = answers[qNum];
+      const studentAns = effectiveAnswers[qNum];
       if (studentAns === undefined || studentAns === null) return;
 
       const isMSQ = q.type === "msq" || q.type === "multiple_choice" || q.type === "both";
@@ -352,31 +568,101 @@ export async function POST(
       }
     }
 
-    // 3. Save attempt record
-    const { data: attempt, error: attemptError } = await adminClient
-      .from("assessment_attempts")
-      .insert({
+    // 2b. Enforce backend attempt limit if configured
+    const maxAttempts = Number((assessment?.proctoring_config as any)?.maxAttempts) || 0;
+    if (maxAttempts > 0) {
+      const { count: existingCount } = await adminClient
+        .from("assessment_attempts")
+        .select("id", { count: "exact", head: true })
+        .eq("assessment_id", id)
+        .eq("student_id", studentId)
+        .in("status", ["submitted", "auto_submitted"]);
+
+      if ((existingCount || 0) >= maxAttempts) {
+        return NextResponse.json(
+          { error: `Maximum attempts (${maxAttempts}) exhausted for this assessment.` },
+          { status: 403 }
+        );
+      }
+    }
+
+    // 3. Save attempt record (update existing in_progress attempt if present, else insert)
+    const attemptPayload: any = {
+      assessment_id: id,
+      student_id: studentId,
+      status: autoSubmitted ? "auto_submitted" : "submitted",
+      score: calculatedScore,
+      total_marks: totalMarks,
+      percentage: percentage,
+      passed: passed,
+      time_taken_seconds: timeSpentSeconds,
+      answers: {
+        submittedAnswers: effectiveAnswers,
+        violationsCount: violationsCount,
+        autoSubmitted: autoSubmitted,
+        originalScore: calculatedScore,
+        passed: passed,
+        ...(latestSubmitted ? { retestOfAttemptId: latestSubmitted.id } : {}),
+      },
+      submitted_at: new Date().toISOString(),
+    };
+
+    let attempt: any = null;
+    let attemptError: any = null;
+
+    if (inProgressAttempt) {
+      const res = await adminClient
+        .from("assessment_attempts")
+        .update(attemptPayload)
+        .eq("id", inProgressAttempt.id)
+        .select()
+        .maybeSingle();
+      attempt = res.data;
+      attemptError = res.error;
+    } else {
+      const res = await adminClient
+        .from("assessment_attempts")
+        .insert(attemptPayload)
+        .select()
+        .maybeSingle();
+      attempt = res.data;
+      attemptError = res.error;
+    }
+
+    if (attemptError) {
+      console.warn("Notice: assessment_attempts save error, retrying with core columns:", attemptError.message);
+      const fallbackPayload = {
         assessment_id: id,
         student_id: studentId,
         status: autoSubmitted ? "auto_submitted" : "submitted",
         score: calculatedScore,
         total_marks: totalMarks,
-        percentage: percentage,
-        passed: passed,
-        time_taken_seconds: timeSpentSeconds,
         answers: {
-          submittedAnswers: answers,
+          submittedAnswers: effectiveAnswers,
           violationsCount: violationsCount,
           autoSubmitted: autoSubmitted,
+          originalScore: calculatedScore,
+          percentage,
+          passed,
+          timeSpentSeconds,
+          ...(latestSubmitted ? { retestOfAttemptId: latestSubmitted.id } : {}),
         },
         submitted_at: new Date().toISOString(),
-        expires_at: new Date(Date.now() + 86400000).toISOString(),
-      })
-      .select()
-      .maybeSingle();
-
-    if (attemptError) {
-      console.warn("Notice: assessment_attempts insert error:", attemptError.message);
+      };
+      let fallbackRes: any;
+      if (inProgressAttempt) {
+        fallbackRes = await adminClient.from("assessment_attempts").update(fallbackPayload).eq("id", inProgressAttempt.id).select().maybeSingle();
+      } else {
+        fallbackRes = await adminClient.from("assessment_attempts").insert(fallbackPayload).select().maybeSingle();
+      }
+      if (fallbackRes?.error) {
+        console.error("CRITICAL: assessment_attempts fallback save failed:", fallbackRes.error.message);
+        return NextResponse.json(
+          { error: `Database save failed: ${fallbackRes.error.message}` },
+          { status: 500 }
+        );
+      }
+      attempt = fallbackRes?.data;
     }
 
     // Asynchronously dispatch result notification to student and completion alert to trainers
@@ -384,21 +670,27 @@ export async function POST(
       const studentFullName = `${profile?.first_name || ""} ${profile?.last_name || ""}`.trim() || user.email?.split("@")[0] || "Student";
       const testTitle = assessment?.title || "Proctored Assessment";
 
-      // 1. Notify student with result and direct link to scorecard
-      dispatchLMSEvent({
-        eventType: "RESULT_PUBLISHED",
-        recipientUserIds: [studentId],
-        recipientEmails: profile?.email ? [profile.email] : (user.email ? [user.email] : undefined),
-        studentName: studentFullName,
-        name: testTitle,
-        title: `Your Assessment Result – ${testTitle}`,
-        score: calculatedScore,
-        totalMarks: totalMarks,
-        percentage: percentage,
-        resourceType: "result",
-        resourceId: id,
-        targetUrl: `/student/reports`,
-      }).catch((e) => console.warn("Notice: Student result notification error:", e));
+      const showResultsAfterSubmit =
+        meta.showResultsAfterSubmit !== false &&
+        (assessment?.proctoring_config as any)?.showResultsAfterSubmit !== false;
+
+      // 1. Notify student with result ONLY if showResultsAfterSubmit is enabled
+      if (showResultsAfterSubmit) {
+        dispatchLMSEvent({
+          eventType: "RESULT_PUBLISHED",
+          recipientUserIds: [studentId],
+          recipientEmails: profile?.email ? [profile.email] : (user.email ? [user.email] : undefined),
+          studentName: studentFullName,
+          name: testTitle,
+          title: `Your Assessment Result – ${testTitle}`,
+          score: calculatedScore,
+          totalMarks: totalMarks,
+          percentage: percentage,
+          resourceType: "result",
+          resourceId: id,
+          targetUrl: `/student/reports`,
+        }).catch((e) => console.warn("Notice: Student result notification error:", e));
+      }
 
       // 2. Notify trainer/examination board of candidate submission
       dispatchLMSEvent({
@@ -408,7 +700,7 @@ export async function POST(
         name: testTitle,
         title: `Assessment Completed – ${testTitle}`,
         score: `${calculatedScore}/${totalMarks} (${percentage}%)`,
-        batchName: profile?.department || "Active Batch",
+        batchName: "Active Batch",
         resourceType: "assessment",
         resourceId: id,
         targetUrl: `/admin/tests/inspect/${id}`,
@@ -417,13 +709,28 @@ export async function POST(
       console.warn("Notice: Post-test notification error:", notifErr);
     }
 
+    const showResultsAfterSubmit =
+      meta.showResultsAfterSubmit !== false &&
+      (assessment?.proctoring_config as any)?.showResultsAfterSubmit !== false;
+
+    if (!showResultsAfterSubmit) {
+      return NextResponse.json({
+        success: true,
+        showResultsAfterSubmit: false,
+        attemptId: attempt?.id,
+        submittedAt: new Date().toISOString(),
+      });
+    }
+
     return NextResponse.json({
       success: true,
+      showResultsAfterSubmit: true,
       score: calculatedScore,
       totalMarks: totalMarks,
       percentage: percentage,
       passed: passed,
       attemptId: attempt?.id,
+      submittedAt: new Date().toISOString(),
     });
   } catch (error) {
     console.error("POST /api/student/tests/[id] error:", error);

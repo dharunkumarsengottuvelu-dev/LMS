@@ -389,17 +389,15 @@ export function PracticeRunnerEngine({
       setIsSubmitted(true);
       setShowSubmitDialog(false);
       setShowReviewModal(false);
-    } catch (err) {
-      console.error("Final submit error:", err);
-      setIsFinalSubmitting(false);
-    } finally {
-      // Always clear session after submit — prevents refresh from restoring the editor
+      // Clear session only after submit succeeds — prevents refresh from restoring the editor
       try {
         localStorage.removeItem(storageKey);
-        // Also set a submitted marker so we can detect this state
         localStorage.setItem(`${storageKey}_submitted`, "true");
         window.dispatchEvent(new Event("storage"));
       } catch {}
+    } catch (err) {
+      console.error("Final submit error:", err);
+      setIsFinalSubmitting(false);
     }
   }, [isFinalSubmitting, answers, codeAnswers, onSubmit, storageKey, module?.durationMinutes, sessionStartTime, submissionResults]);
 
@@ -437,27 +435,92 @@ export function PracticeRunnerEngine({
     };
   }, [isSubmitted, isAlreadySubmitted, isUntimed, showReviewModal, showSubmitDialog, handleFinalSubmit]);
 
-  // Anti-Cheating: Plagiarism & Clipboard Lock
+  // Anti-Cheating: Plagiarism & Clipboard Lock (Strict Mode)
   useEffect(() => {
     if (!module?.proctoring?.copyPasteRestricted) return;
 
-    const preventClipboard = (e: ClipboardEvent) => {
-      e.preventDefault();
+    const notifyRestricted = () => {
       toast({
         title: "Plagiarism Restriction",
-        description: "Copying, cutting, and pasting are disabled for this practice module.",
+        description: "Copying, cutting, and pasting are strictly disabled for this assessment.",
         variant: "destructive",
       });
     };
 
-    window.addEventListener("copy", preventClipboard);
-    window.addEventListener("cut", preventClipboard);
-    window.addEventListener("paste", preventClipboard);
+    const preventClipboard = (e: ClipboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.clipboardData) {
+        e.clipboardData.clearData();
+      }
+      notifyRestricted();
+    };
+
+    const preventKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      const isCtrlOrMeta = e.ctrlKey || e.metaKey;
+      if (
+        (isCtrlOrMeta && ["c", "v", "x"].includes(key)) ||
+        (e.ctrlKey && e.key === "Insert") ||
+        (e.shiftKey && e.key === "Insert")
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        notifyRestricted();
+      }
+    };
+
+    const preventContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      notifyRestricted();
+    };
+
+    const preventBeforeInput = (e: Event) => {
+      const inputEvent = e as InputEvent;
+      if (
+        inputEvent.inputType === "insertFromPaste" ||
+        inputEvent.inputType === "insertFromDrop" ||
+        inputEvent.inputType === "insertFromYank"
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        notifyRestricted();
+      }
+    };
+
+    const preventDragDrop = (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    document.body.style.userSelect = "none";
+
+    window.addEventListener("copy", preventClipboard, true);
+    window.addEventListener("cut", preventClipboard, true);
+    window.addEventListener("paste", preventClipboard, true);
+    document.addEventListener("copy", preventClipboard, true);
+    document.addEventListener("cut", preventClipboard, true);
+    document.addEventListener("paste", preventClipboard, true);
+    window.addEventListener("keydown", preventKeyDown, true);
+    window.addEventListener("contextmenu", preventContextMenu, true);
+    document.addEventListener("beforeinput", preventBeforeInput, true);
+    window.addEventListener("dragstart", preventDragDrop, true);
+    window.addEventListener("drop", preventDragDrop, true);
 
     return () => {
-      window.removeEventListener("copy", preventClipboard);
-      window.removeEventListener("cut", preventClipboard);
-      window.removeEventListener("paste", preventClipboard);
+      document.body.style.userSelect = "";
+      window.removeEventListener("copy", preventClipboard, true);
+      window.removeEventListener("cut", preventClipboard, true);
+      window.removeEventListener("paste", preventClipboard, true);
+      document.removeEventListener("copy", preventClipboard, true);
+      document.removeEventListener("cut", preventClipboard, true);
+      document.removeEventListener("paste", preventClipboard, true);
+      window.removeEventListener("keydown", preventKeyDown, true);
+      window.removeEventListener("contextmenu", preventContextMenu, true);
+      document.removeEventListener("beforeinput", preventBeforeInput, true);
+      window.removeEventListener("dragstart", preventDragDrop, true);
+      window.removeEventListener("drop", preventDragDrop, true);
     };
   }, [module?.proctoring?.copyPasteRestricted, toast]);
 
@@ -778,8 +841,13 @@ export function PracticeRunnerEngine({
       }
     }
 
-    const effectiveAllowed = (parsedQAllowed && parsedQAllowed.length > 0 ? parsedQAllowed : undefined) ||
-      ((currentQuestion as any).language ? [String((currentQuestion as any).language).toLowerCase().trim()] : undefined) ||
+    const qLangMode = String((currentQuestion as any).languageMode || (currentQuestion as any).language_scope || "").toLowerCase();
+    const effectiveAllowed =
+      (parsedQAllowed && parsedQAllowed.length > 0 ? parsedQAllowed : undefined) ||
+      (qLangMode === "all" ? undefined : undefined) ||
+      (qLangMode === "single" && (currentQuestion as any).language
+        ? [String((currentQuestion as any).language).toLowerCase().trim()]
+        : undefined) ||
       module?.allowedLanguages ||
       (module?.languageMode === "single" && module?.defaultLanguage ? [module.defaultLanguage] : undefined);
 

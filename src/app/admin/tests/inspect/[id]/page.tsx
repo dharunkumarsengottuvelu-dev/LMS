@@ -10,11 +10,9 @@ export default function InspectLiveTestPage({ params }: { params: Promise<{ id: 
   return (
     <div className="min-h-screen bg-[#F9FAFB] dark:bg-[#09090B] font-sans">
       <AdminTopNav />
-      <div className="flex pt-[68px]">
-        <main className="flex-1 p-2.5 sm:p-3 lg:p-3.5 h-[calc(100vh-68px)] overflow-hidden">
-          <div className="w-full h-full">
-            <LiveInspectionHub examId={unwrappedParams.id} />
-          </div>
+      <div className="pt-4">
+        <main className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 pt-0 pb-6">
+          <LiveInspectionHub examId={unwrappedParams.id} />
         </main>
       </div>
     </div>

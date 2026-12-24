@@ -56,49 +56,21 @@ export async function POST(request: NextRequest) {
 
     // Reset previous attempts if requested
     if (resetAttempts) {
-      try {
-        if (candidateIds && candidateIds.length > 0) {
-          await Promise.allSettled([
-            adminClient
-              .from("assessment_attempts")
-              .delete()
-              .or(`assessment_id.eq.${testId},test_id.eq.${testId}`)
-              .in("student_id", candidateIds),
-            adminClient
-              .from("assessment_attempts")
-              .delete()
-              .or(`assessment_id.eq.${testId},test_id.eq.${testId}`)
-              .in("user_id", candidateIds),
-            adminClient
-              .from("assessment_submissions")
-              .delete()
-              .or(`assessment_id.eq.${testId},test_id.eq.${testId}`)
-              .in("student_id", candidateIds),
-            adminClient
-              .from("test_attempts")
-              .delete()
-              .or(`assessment_id.eq.${testId},test_id.eq.${testId}`)
-              .in("user_id", candidateIds),
-          ]);
-        } else {
-          // Reassign for everyone / all assigned batches
-          await Promise.allSettled([
-            adminClient
-              .from("assessment_attempts")
-              .delete()
-              .or(`assessment_id.eq.${testId},test_id.eq.${testId}`),
-            adminClient
-              .from("assessment_submissions")
-              .delete()
-              .or(`assessment_id.eq.${testId},test_id.eq.${testId}`),
-            adminClient
-              .from("test_attempts")
-              .delete()
-              .or(`assessment_id.eq.${testId},test_id.eq.${testId}`),
-          ]);
-        }
-      } catch (resetErr) {
-        console.warn("Attempt reset error (non-fatal):", resetErr);
+      let resetQuery = adminClient
+        .from("assessment_attempts")
+        .delete()
+        .eq("assessment_id", testId);
+
+      if (candidateIds && candidateIds.length > 0) {
+        resetQuery = resetQuery.in("student_id", candidateIds);
+      }
+
+      const { error: resetErr } = await resetQuery;
+      if (resetErr) {
+        return NextResponse.json(
+          { error: `Failed to reset assessment attempts: ${resetErr.message}` },
+          { status: 500 }
+        );
       }
     }
 

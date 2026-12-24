@@ -197,14 +197,8 @@ export async function GET(
         .from("assessment_attempts")
         .select("*")
         .or(orFilter),
-      adminClient
-        .from("assessment_submissions")
-        .select("*")
-        .or(orFilter),
-      adminClient
-        .from("test_attempts")
-        .select("*")
-        .or(orFilter),
+      Promise.resolve({ data: [] as any[] }),
+      Promise.resolve({ data: [] as any[] }),
       adminClient
         .from("coding_submissions")
         .select("*")

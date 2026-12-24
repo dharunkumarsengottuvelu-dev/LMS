@@ -532,7 +532,7 @@ export async function DELETE(request: NextRequest) {
     try { await adminClient.from("enrollments").delete().or(`student_id.eq.${id},student_id.eq.${authUserId}`); } catch (e) {}
     try { await adminClient.from("lesson_progress").delete().or(`student_id.eq.${id},student_id.eq.${authUserId}`); } catch (e) {}
     try { await adminClient.from("certificates").delete().or(`student_id.eq.${id},student_id.eq.${authUserId}`); } catch (e) {}
-    try { await adminClient.from("assessment_attempts").delete().or(`student_id.eq.${id},user_id.eq.${authUserId}`); } catch (e) {}
+    try { await adminClient.from("assessment_attempts").delete().or(`student_id.eq.${id},student_id.eq.${authUserId}`); } catch (e) {}
     try { await adminClient.from("coding_submissions").delete().or(`student_id.eq.${id},user_id.eq.${authUserId}`); } catch (e) {}
     try { await adminClient.from("assignment_submissions").delete().or(`student_id.eq.${id},student_id.eq.${authUserId}`); } catch (e) {}
 

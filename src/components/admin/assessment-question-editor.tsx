@@ -1913,7 +1913,7 @@ export function AssessmentQuestionEditor({
       )}
 
       {/* ── Sticky Bottom Navigation Bar (Exact Match to Student Assessment Bottom Bar) ── */}
-      <div className="sticky bottom-2 sm:bottom-4 z-30 w-full bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-md border border-slate-200/80 dark:border-zinc-800 rounded-2xl p-2.5 sm:p-3 sm:px-6 shadow-lg select-none transition-all">
+      <div className="sticky bottom-3 z-30 mt-6 w-full bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-md border border-slate-200/80 dark:border-zinc-800 rounded-2xl p-2.5 sm:p-3 sm:px-6 shadow-lg select-none transition-all">
         <div className="flex items-center justify-between w-full">
           {/* Left: Previous Question */}
           <Button

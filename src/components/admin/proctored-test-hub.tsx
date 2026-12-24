@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
@@ -22,6 +22,7 @@ import {
   CheckSquare,
   Settings,
   CheckCircle2,
+  XCircle,
   AlertCircle,
   Send,
   Check,
@@ -144,6 +145,8 @@ export interface ScheduledTest {
   secWebcam?: boolean;
   secFullscreen?: boolean;
   secTabSwitch?: boolean;
+  showResultsAfterSubmit?: boolean;
+  maxAttempts?: number;
   secCopyPaste?: boolean;
   secMultipleScreens?: boolean;
   secSEB?: boolean;
@@ -244,6 +247,8 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
   const [secWebcam, setSecWebcam] = useState(true);
   const [secFullscreen, setSecFullscreen] = useState(true);
   const [secTabSwitch, setSecTabSwitch] = useState(true);
+  const [newShowResultsAfterSubmit, setNewShowResultsAfterSubmit] = useState(true);
+  const [newMaxAttempts, setNewMaxAttempts] = useState<number>(1);
   const [secCopyPaste, setSecCopyPaste] = useState(true);
   const [secMultipleScreens, setSecMultipleScreens] = useState(false);
   const [secSEB, setSecSEB] = useState(false);
@@ -356,6 +361,80 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
   // Live Candidate Submissions for Selected Assessment
   const [candidateSubmissions, setCandidateSubmissions] = useState<any[]>([]);
   const [isLoadingSubmissions, setIsLoadingSubmissions] = useState<boolean>(false);
+  const [editingSubmission, setEditingSubmission] = useState<any | null>(null);
+  const [editScoreValue, setEditScoreValue] = useState<string>("");
+  const [editPassedValue, setEditPassedValue] = useState<boolean>(true);
+  const [editReasonValue, setEditReasonValue] = useState<string>("");
+  const [isSavingScore, setIsSavingScore] = useState<boolean>(false);
+
+  const handleSaveScoreEdit = async () => {
+    if (!selectedTest?.id || !editingSubmission) return;
+    const numericScore = Number(editScoreValue);
+    const maxMarks = Number(editingSubmission.totalMarks) || 100;
+    if (isNaN(numericScore) || numericScore < 0 || numericScore > maxMarks) {
+      toast({ title: "Invalid Score", description: `Score must be between 0 and ${maxMarks}`, variant: "destructive" });
+      return;
+    }
+    setIsSavingScore(true);
+    try {
+      const res = await fetch(`/api/admin/tests/${selectedTest.id}/submissions`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          attemptId: editingSubmission.id,
+          action: "edit_score",
+          score: numericScore,
+          passed: editPassedValue,
+          reason: editReasonValue.trim() || "Admin score adjustment",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to update score");
+      setCandidateSubmissions((prev) =>
+        prev.map((c) =>
+          c.id === editingSubmission.id
+            ? {
+                ...c,
+                score: data.score,
+                originalScore: data.originalScore,
+                percentage: data.percentage,
+                passed: data.passed,
+                scoreEditReason: data.scoreEditReason,
+                scoreEditedAt: data.scoreEditedAt,
+              }
+            : c
+        )
+      );
+      toast({ title: "Score Updated", description: "Candidate score and Pass/Fail status saved." });
+      setEditingSubmission(null);
+    } catch (err: any) {
+      toast({ title: "Update Failed", description: err.message, variant: "destructive" });
+    } finally {
+      setIsSavingScore(false);
+    }
+  };
+
+  const handleAllowRetest = async (submission: any) => {
+    if (!selectedTest?.id) return;
+    try {
+      const res = await fetch(`/api/admin/tests/${selectedTest.id}/submissions`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          attemptId: submission.id,
+          action: "allow_retest",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to allow retest");
+      setCandidateSubmissions((prev) =>
+        prev.map((c) => (c.id === submission.id ? { ...c, retestAllowed: true } : c))
+      );
+      toast({ title: "Retest Allowed", description: `${submission.name} can now start a fresh retest.` });
+    } catch (err: any) {
+      toast({ title: "Action Failed", description: err.message, variant: "destructive" });
+    }
+  };
 
   // Quick Time & Date Helpers
   const getTodayString = (): string => (new Date().toISOString().split("T")[0]) || "";
@@ -463,7 +542,7 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
     return () => clearTimeout(timer);
   }, [newScheduleMode, newTitle, newDate, newStartDate, newEndDate, newStartTime, newEndTime, newTimezone, newDuration, newStatus, newAllowedTypes, secWebcam, secFullscreen, secTabSwitch, secCopyPaste, secMultipleScreens, secSEB, viewState]);
 
-  // Fetch live candidate submissions for selected assessment
+  // Fetch live candidate submissions for selected assessment (with 10s auto-refresh)
   useEffect(() => {
     if (!selectedTest?.id || viewState !== "exam-dashboard") {
       setCandidateSubmissions([]);
@@ -471,28 +550,100 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
     }
 
     let isCancelled = false;
-    setIsLoadingSubmissions(true);
 
-    fetch(`/api/admin/tests/${selectedTest.id}/submissions`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (!isCancelled) {
-          setCandidateSubmissions(data.submissions || []);
-          setIsLoadingSubmissions(false);
-        }
-      })
-      .catch((err) => {
-        console.error("Failed to load candidate submissions:", err);
-        if (!isCancelled) {
-          setCandidateSubmissions([]);
-          setIsLoadingSubmissions(false);
-        }
-      });
+    const fetchSubmissions = (showLoader: boolean) => {
+      if (showLoader) setIsLoadingSubmissions(true);
+      fetch(`/api/admin/tests/${selectedTest.id}/submissions`)
+        .then((res) => res.json())
+        .then((data) => {
+          if (!isCancelled) {
+            setCandidateSubmissions(data.submissions || []);
+            if (showLoader) setIsLoadingSubmissions(false);
+          }
+        })
+        .catch((err) => {
+          console.error("Failed to load candidate submissions:", err);
+          if (!isCancelled) {
+            if (showLoader) {
+              setCandidateSubmissions([]);
+              setIsLoadingSubmissions(false);
+            }
+          }
+        });
+    };
+
+    fetchSubmissions(true);
+    const interval = setInterval(() => fetchSubmissions(false), 10000);
 
     return () => {
       isCancelled = true;
+      clearInterval(interval);
     };
   }, [selectedTest?.id, viewState]);
+
+  const hasRestoredUrlRef = useRef(false);
+
+  // Sync viewState (wizard / exam-dashboard / list) with URL params so refresh stays on the same page
+  useEffect(() => {
+    if (typeof window === "undefined" || !hasRestoredUrlRef.current) return;
+    const url = new URL(window.location.href);
+    let changed = false;
+
+    if (viewState === "wizard") {
+      if (url.searchParams.get("view") !== "create") {
+        url.searchParams.set("view", "create");
+        changed = true;
+      }
+      if (url.searchParams.has("testId")) {
+        url.searchParams.delete("testId");
+        changed = true;
+      }
+    } else if (viewState === "exam-dashboard" && selectedTest?.id) {
+      if (url.searchParams.get("testId") !== selectedTest.id) {
+        url.searchParams.set("testId", selectedTest.id);
+        changed = true;
+      }
+      if (url.searchParams.has("view")) {
+        url.searchParams.delete("view");
+        changed = true;
+      }
+    } else if (viewState === "list") {
+      if (url.searchParams.has("testId")) {
+        url.searchParams.delete("testId");
+        changed = true;
+      }
+      if (url.searchParams.has("view")) {
+        url.searchParams.delete("view");
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      window.history.replaceState({}, "", url.toString());
+    }
+  }, [viewState, selectedTest?.id]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("view") === "create") {
+      hasRestoredUrlRef.current = true;
+      setViewState("wizard");
+      return;
+    }
+    const urlTestId = params.get("testId");
+    if (urlTestId) {
+      if (tests.length === 0 || selectedTest) return;
+      const found = tests.find((t) => t.id === urlTestId);
+      hasRestoredUrlRef.current = true;
+      if (found) {
+        setSelectedTest(found);
+        setViewState("exam-dashboard");
+      }
+      return;
+    }
+    hasRestoredUrlRef.current = true;
+  }, [tests, selectedTest]);
 
   const filtered = tests.filter((t) => {
     const matchesSearch = t.title.toLowerCase().includes(search.toLowerCase());
@@ -541,6 +692,8 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
       secWebcam,
       secFullscreen,
       secTabSwitch,
+      showResultsAfterSubmit: newShowResultsAfterSubmit,
+      maxAttempts: newMaxAttempts,
       secCopyPaste,
       secMultipleScreens,
       secSEB,
@@ -594,6 +747,7 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
       secWebcam: test.secWebcam ?? true,
       secFullscreen: test.secFullscreen ?? true,
       secTabSwitch: test.secTabSwitch ?? true,
+      showResultsAfterSubmit: test.showResultsAfterSubmit ?? true,
       secCopyPaste: test.secCopyPaste ?? true,
       secMultipleScreens: test.secMultipleScreens ?? false,
       secSEB: test.secSEB ?? false,
@@ -649,6 +803,7 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
       secWebcam: editExamForm.secWebcam,
       secFullscreen: editExamForm.secFullscreen,
       secTabSwitch: editExamForm.secTabSwitch,
+      showResultsAfterSubmit: editExamForm.showResultsAfterSubmit ?? true,
       secCopyPaste: editExamForm.secCopyPaste,
       secMultipleScreens: editExamForm.secMultipleScreens,
       secSEB: editExamForm.secSEB,
@@ -1523,9 +1678,6 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
               <p className="text-xs text-[#6B7280] mt-0.5">Define basics and security rules. You can add questions later.</p>
             </div>
           </div>
-          <div className="shrink-0 self-start sm:self-center">
-            <AutoSaveBadge isSaved={isSavedExamDraft} lastSaved={lastSavedExamDraft} />
-          </div>
         </div>
 
         <form onSubmit={handleCreateTest} className="space-y-6">
@@ -1604,6 +1756,30 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
                     </SelectContent>
                   </Select>
                 </div>
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-[#111827] dark:text-[#FAFAFA]">Maximum Allowed Attempts</label>
+                  <Select value={String(newMaxAttempts)} onValueChange={(val) => setNewMaxAttempts(Number(val))}>
+                    <SelectTrigger className="h-[48px] text-xs rounded-xl"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="1">1 Attempt</SelectItem>
+                      <SelectItem value="2">2 Attempts</SelectItem>
+                      <SelectItem value="3">3 Attempts</SelectItem>
+                      <SelectItem value="5">5 Attempts</SelectItem>
+                      <SelectItem value="0">Unlimited Attempts</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {/* Show Marks to Students After Submission */}
+              <div className="p-4 sm:p-5 rounded-2xl bg-[#F9FAFB] dark:bg-[#09090B] border border-[#E5E7EB] dark:border-[#27272A] flex items-center justify-between gap-4">
+                <label className="text-sm font-bold text-[#111827] dark:text-[#FAFAFA]">
+                  Show Marks to Students After Submission
+                </label>
+                <Switch
+                  checked={newShowResultsAfterSubmit}
+                  onCheckedChange={setNewShowResultsAfterSubmit}
+                />
               </div>
 
               {/* Passing Criteria & Qualifying Mark (Toggleable ON / OFF) */}
@@ -1611,7 +1787,7 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="space-y-0.5">
                     <label className="text-xs font-bold text-[#111827] dark:text-[#FAFAFA] flex items-center gap-1.5">
-                      <Award className="h-4 w-4 text-[#2563EB]" /> Passing Criteria & Qualification Threshold
+                      <Award className="h-4 w-4 text-[#2563EB]" /> Passing Criteria &amp; Qualification Threshold
                     </label>
                     <p className="text-[11px] text-[#6B7280]">
                       Set minimum passing requirements for student completion and certificate eligibility.
@@ -2325,7 +2501,7 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
                 <Settings className="h-5 w-5" />
               </div>
               <div>
-                <h2 className="text-base font-bold text-[#111827] dark:text-[#FAFAFA]">Edit Exam Settings & MNC Schedule</h2>
+                <h2 className="text-base font-bold text-[#111827] dark:text-[#FAFAFA]">Edit Exam Settings & Schedule</h2>
                 <p className="text-xs text-[#6B7280]">Update timing window, question types, status, and security controls.</p>
               </div>
             </div>
@@ -2377,9 +2553,40 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
                 >
                   <SelectTrigger className="h-10 text-xs rounded-xl"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="live">Live (Active Now)</SelectItem>
-                    <SelectItem value="scheduled">Scheduled Draft</SelectItem>
-                    <SelectItem value="completed">Completed / Expired</SelectItem>
+                    <SelectItem value="live">Live Now</SelectItem>
+                    <SelectItem value="scheduled">Scheduled</SelectItem>
+                    <SelectItem value="draft">Draft</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            {/* Duration & Maximum Allowed Attempts */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[#111827] dark:text-[#FAFAFA]">Duration (Minutes)</label>
+                <Input
+                  type="number"
+                  min={1}
+                  value={editExamForm.duration ?? 60}
+                  onChange={(e) => setEditExamForm({ ...editExamForm, duration: Number(e.target.value) || 60 })}
+                  className="h-10 text-xs rounded-xl"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-[#111827] dark:text-[#FAFAFA]">Maximum Allowed Attempts</label>
+                <Select
+                  value={String(editExamForm.maxAttempts ?? 1)}
+                  onValueChange={(v) => setEditExamForm({ ...editExamForm, maxAttempts: Number(v) })}
+                >
+                  <SelectTrigger className="h-10 text-xs rounded-xl"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">1 Attempt</SelectItem>
+                    <SelectItem value="2">2 Attempts</SelectItem>
+                    <SelectItem value="3">3 Attempts</SelectItem>
+                    <SelectItem value="5">5 Attempts</SelectItem>
+                    <SelectItem value="0">Unlimited Attempts</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -2390,7 +2597,7 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="space-y-0.5">
                   <label className="text-xs font-bold text-[#111827] dark:text-[#FAFAFA] flex items-center gap-1.5">
-                    <Award className="h-4 w-4 text-[#2563EB]" /> Passing Criteria & Qualification Threshold
+                      <Award className="h-4 w-4 text-[#2563EB]" /> Passing Criteria & Qualification Threshold
                   </label>
                   <p className="text-[11px] text-[#6B7280]">
                     Set minimum passing requirements for student completion and certificate eligibility.
@@ -2837,6 +3044,10 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
                   <Switch checked={editExamForm.secAutoSubmit ?? true} onCheckedChange={(v) => setEditExamForm({ ...editExamForm, secAutoSubmit: v })} />
                 </div>
                 <div className="flex justify-between items-center p-3 border border-[#E5E7EB] dark:border-[#27272A] rounded-xl bg-[#F9FAFB] dark:bg-[#09090B]">
+                  <span className="text-xs font-medium">Show Score &amp; Results After Submit</span>
+                  <Switch checked={editExamForm.showResultsAfterSubmit ?? true} onCheckedChange={(v) => setEditExamForm({ ...editExamForm, showResultsAfterSubmit: v })} />
+                </div>
+                <div className="flex justify-between items-center p-3 border border-[#E5E7EB] dark:border-[#27272A] rounded-xl bg-[#F9FAFB] dark:bg-[#09090B]">
                   <span className="text-xs font-medium">Max Warnings Limit</span>
                   <Select value={String(editExamForm.maxWarningsLimit || 3)} onValueChange={(v) => setEditExamForm({ ...editExamForm, maxWarningsLimit: Number(v) })}>
                     <SelectTrigger className="w-24 h-8 text-xs rounded-lg">
@@ -3111,21 +3322,6 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
                 <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-zinc-100">
                   {selectedTest.title}
                 </h1>
-                <Badge
-                  variant="outline"
-                  className={cn(
-                    "text-xs font-semibold px-2.5 py-0.5 rounded-full border",
-                    isLiveOrActive
-                      ? "border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400"
-                      : "border-blue-200 dark:border-blue-800/60 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-400"
-                  )}
-                >
-                  <span className={cn(
-                    "w-1.5 h-1.5 rounded-full mr-1.5",
-                    isLiveOrActive ? "bg-emerald-500 animate-pulse" : "bg-blue-500"
-                  )} />
-                  {statusLabel}
-                </Badge>
               </div>
 
               {/* Secondary Information Bar */}
@@ -3902,7 +4098,13 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
                         </Badge>
                       </td>
                       <td className="p-3.5 font-bold text-[#111827] dark:text-[#FAFAFA]">
-                        {c.score} / {c.totalMarks}
+                        <div>{c.score} / {c.totalMarks}</div>
+                        {c.originalScore !== undefined && c.originalScore !== c.score && (
+                          <div className="text-[10px] font-normal text-[#6B7280]">Orig: {c.originalScore}</div>
+                        )}
+                        <Badge variant="outline" className={`mt-1 text-[9px] font-bold ${c.passed ? "text-emerald-600 border-emerald-200 bg-emerald-50" : "text-rose-600 border-rose-200 bg-rose-50"}`}>
+                          {c.passed ? "Pass" : "Fail"}
+                        </Badge>
                       </td>
                       <td className="p-3.5">
                         <span className="font-bold text-[#2563EB]">{c.percentage}%</span>
@@ -3920,17 +4122,53 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
                         >
                           {c.violations} Alerts ({c.integrity})
                         </Badge>
+                        {Array.isArray(c.proctoringFlags) && c.proctoringFlags.length > 0 && (
+                          <div className="text-[10px] text-[#6B7280] mt-1 max-w-[180px] truncate" title={c.proctoringFlags.join(", ")}>
+                            {c.proctoringFlags.join(", ")}
+                          </div>
+                        )}
                       </td>
                       <td className="p-3.5 font-mono text-[#6B7280] text-[11px]">{c.submittedAt}</td>
                       <td className="p-3.5 pr-5 text-right">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => downloadAssessmentReportCsv(selectedTest)}
-                          className="h-7 px-2.5 text-[11px] font-bold border-[#2563EB]/30 text-[#2563EB] hover:bg-[#2563EB]/10 rounded-lg"
-                        >
-                          <Download className="h-3 w-3 mr-1" /> CSV
-                        </Button>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setEditingSubmission(c);
+                              setEditScoreValue(String(c.score));
+                              setEditPassedValue(Boolean(c.passed));
+                              setEditReasonValue(c.scoreEditReason || "");
+                            }}
+                            className="h-7 px-2 text-[11px] font-bold border-slate-200 dark:border-zinc-700 rounded-lg"
+                          >
+                            Edit Score
+                          </Button>
+                          {(c.violations > 0 || c.status === "Auto-Submitted") && (
+                            c.retestAllowed ? (
+                              <Badge variant="outline" className="text-[9px] font-bold text-blue-600 border-blue-200 bg-blue-50">
+                                Retest Allowed
+                              </Badge>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleAllowRetest(c)}
+                                className="h-7 px-2 text-[11px] font-bold border-amber-300 text-amber-700 hover:bg-amber-50 rounded-lg"
+                              >
+                                Allow Retest
+                              </Button>
+                            )
+                          )}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => downloadAssessmentReportCsv(selectedTest)}
+                            className="h-7 px-2.5 text-[11px] font-bold border-[#2563EB]/30 text-[#2563EB] hover:bg-[#2563EB]/10 rounded-lg"
+                          >
+                            <Download className="h-3 w-3 mr-1" /> CSV
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -3940,6 +4178,123 @@ export function ProctoredTestHub({ role = "admin" }: { role?: "admin" | "trainer
           )}
         </Card>
         
+        {editingSubmission && (
+          <div className="border-t border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/40 px-5 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-900/50">
+                  <Award className="h-3.5 w-3.5" />
+                </div>
+                <div>
+                  <h4 className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                    Edit Score · {editingSubmission.name}
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    {editingSubmission.email}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingSubmission(null)}
+                disabled={isSavingScore}
+                className="rounded-lg p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 dark:hover:text-zinc-200 dark:hover:bg-zinc-800 transition-colors"
+                aria-label="Close inline editor"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <div className="md:col-span-3">
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-zinc-300 mb-1">
+                  Score (Max: {editingSubmission.totalMarks})
+                </label>
+                <div className="relative flex items-center">
+                  <input
+                    type="number"
+                    min={0}
+                    max={editingSubmission.totalMarks}
+                    value={editScoreValue}
+                    onChange={(e) => setEditScoreValue(e.target.value)}
+                    className="w-full h-9 pl-3 pr-14 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  />
+                  <span className="absolute right-2 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-[10px] font-semibold text-slate-600 dark:text-zinc-300">
+                    {editingSubmission.totalMarks > 0
+                      ? `${Math.min(100, Math.max(0, Math.round((Number(editScoreValue || 0) / editingSubmission.totalMarks) * 100)))}%`
+                      : "0%"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="md:col-span-3">
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-zinc-300 mb-1">
+                  Result Status
+                </label>
+                <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-slate-200/70 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700">
+                  <button
+                    type="button"
+                    onClick={() => setEditPassedValue(true)}
+                    className={`flex items-center justify-center gap-1 h-8 rounded-md text-[11px] font-semibold transition-all ${
+                      editPassedValue
+                        ? "bg-white dark:bg-zinc-900 text-emerald-600 dark:text-emerald-400 shadow-sm"
+                        : "text-slate-500 dark:text-zinc-400"
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3 w-3" />
+                    Pass
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditPassedValue(false)}
+                    className={`flex items-center justify-center gap-1 h-8 rounded-md text-[11px] font-semibold transition-all ${
+                      !editPassedValue
+                        ? "bg-white dark:bg-zinc-900 text-rose-600 dark:text-rose-400 shadow-sm"
+                        : "text-slate-500 dark:text-zinc-400"
+                    }`}
+                  >
+                    <XCircle className="h-3 w-3" />
+                    Fail
+                  </button>
+                </div>
+              </div>
+
+              <div className="md:col-span-4">
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-zinc-300 mb-1">
+                  Adjustment Reason
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g., Manual re-evaluation"
+                  value={editReasonValue}
+                  onChange={(e) => setEditReasonValue(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+              </div>
+
+              <div className="md:col-span-2 flex items-center justify-end gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setEditingSubmission(null)}
+                  disabled={isSavingScore}
+                  className="h-9 px-3 rounded-lg text-xs"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={handleSaveScoreEdit}
+                  disabled={isSavingScore}
+                  className="h-9 px-3 rounded-lg text-xs font-semibold bg-[#2563EB] hover:bg-[#1D4ED8] text-white"
+                >
+                  {isSavingScore ? "Saving..." : "Save"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {renderAssignmentModal()}
         {renderReassignModal()}
         {renderEditExamSettingsModal()}

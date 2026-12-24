@@ -34,7 +34,10 @@ interface ScheduledAssessment {
   duration: number; // in minutes
   totalQuestions: number;
   totalMarks: number;
-  status: "live" | "upcoming" | "completed";
+  status: "live" | "in_progress" | "upcoming" | "completed";
+  attemptsUsed?: number;
+  maxAttempts?: number;
+  canRetake?: boolean;
   proctoring: ProctoringConfig;
   score?: number;
   maxScore?: number;
@@ -248,7 +251,7 @@ export default function StudentAssessmentsPage() {
   };
 
   const filteredAssessments = assessments.filter((t) => {
-    if (activeTab === "live") return t.status === "live";
+    if (activeTab === "live") return t.status === "live" || t.status === "in_progress";
     if (activeTab === "upcoming") return t.status === "upcoming";
     if (activeTab === "completed") return t.status === "completed";
     return true;
@@ -343,7 +346,17 @@ export default function StudentAssessmentsPage() {
                         {test.type}
                       </Badge>
 
-                      {test.status === "live" && (
+                      {test.status === "in_progress" && (
+                        <Badge className="bg-amber-600 text-white text-[9px] uppercase font-bold px-1.5 py-0 rounded-md">
+                          In Progress
+                        </Badge>
+                      )}
+                      {test.status === "live" && test.canRetake && (
+                        <Badge className="bg-blue-600 text-white text-[9px] uppercase font-bold px-1.5 py-0 rounded-md">
+                          Retake ({test.attemptsUsed}/{test.maxAttempts})
+                        </Badge>
+                      )}
+                      {test.status === "live" && !test.canRetake && (
                         <Badge className="bg-red-600 text-white text-[9px] uppercase font-bold animate-pulse px-1.5 py-0 rounded-md">
                           Live Now
                         </Badge>
@@ -415,12 +428,19 @@ export default function StudentAssessmentsPage() {
                       >
                         <Eye className="h-3 w-3" /> View Results
                       </Button>
+                    ) : test.status === "in_progress" ? (
+                      <Button
+                        onClick={() => handleCardClick(test)}
+                        className="w-full h-8 bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs gap-1.5 rounded-lg shadow-2xs"
+                      >
+                        <Play className="h-3 w-3" /> Resume
+                      </Button>
                     ) : test.status === "live" ? (
                       <Button
                         onClick={() => handleCardClick(test)}
                         className="w-full h-8 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs gap-1.5 rounded-lg shadow-2xs"
                       >
-                        <Play className="h-3 w-3" /> Enter Exam Lobby
+                        <Play className="h-3 w-3" /> {test.canRetake ? `Retake (${test.attemptsUsed}/${test.maxAttempts})` : "Enter Exam Lobby"}
                       </Button>
                     ) : (
                       <Button

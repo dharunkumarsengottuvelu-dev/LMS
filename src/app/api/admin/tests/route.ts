@@ -123,6 +123,8 @@ export async function GET() {
         secFacePosition: meta.secFacePosition ?? true,
         secAutoSubmit: meta.secAutoSubmit ?? true,
         maxWarningsLimit: meta.maxWarningsLimit ?? 3,
+        maxAttempts: meta.maxAttempts ?? 1,
+        showResultsAfterSubmit: meta.showResultsAfterSubmit ?? true,
       };
     });
 
@@ -181,6 +183,8 @@ export async function POST(request: NextRequest) {
       secFacePosition: test.secFacePosition !== undefined ? test.secFacePosition : true,
       secAutoSubmit: test.secAutoSubmit !== undefined ? test.secAutoSubmit : true,
       maxWarningsLimit: test.maxWarningsLimit !== undefined ? Number(test.maxWarningsLimit) : 3,
+      maxAttempts: test.maxAttempts !== undefined ? Number(test.maxAttempts) : 1,
+      showResultsAfterSubmit: test.showResultsAfterSubmit !== undefined ? test.showResultsAfterSubmit : true,
     };
 
     const payload: any = {

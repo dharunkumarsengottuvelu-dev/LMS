@@ -264,14 +264,8 @@ export async function GET(request: NextRequest) {
           .or(studentIdFilter)
           .order("created_at", { ascending: false })
       ),
-      safeQuery(adminClient.from("tests").select("id, title, type")),
-      safeQuery(
-        adminClient
-          .from("test_attempts")
-          .select("id, test_id, student_id, started_at, submitted_at, expires_at, score, passed, created_at")
-          .or(studentIdFilter)
-          .order("created_at", { ascending: false })
-      ),
+      Promise.resolve([]),
+      Promise.resolve([]),
       safeQuery(adminClient.from("assignments").select("id, title")),
       safeQuery(
         adminClient

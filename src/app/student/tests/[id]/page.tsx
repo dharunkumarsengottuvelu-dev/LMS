@@ -671,7 +671,7 @@ export default function StudentTestRunnerPage() {
             recordViolation("Candidate face was not visible in camera for a sustained period.", "missing");
           }
         }
-        // Condition 2: Multiple Faces
+        // Condition 2: Multiple Faces (require sustained 5s+ detection to avoid false-positive shadow/background triggers)
         else if (result.faceCount > 1 && (testData?.proctoring?.multipleFacesAlert ?? true)) {
           noFaceDurationRef.current = 0;
           noFaceFlaggedRef.current = false;
@@ -682,7 +682,7 @@ export default function StudentTestRunnerPage() {
           mismatchDurationRef.current = 0;
           mismatchFlaggedRef.current = false;
 
-          if (multipleFacesDurationRef.current >= 2.0) {
+          if (multipleFacesDurationRef.current >= 5.0) {
             currentStatus = "multiple";
             alertMsg = "Multiple faces detected. Only candidate should be present.";
             alertLevel = "CRITICAL";
@@ -812,6 +812,7 @@ export default function StudentTestRunnerPage() {
       totalMarks: testData.maxMarks || (formattedQuestions.reduce((acc, q) => acc + (q.marks || 1), 0) || 100),
       passingMarks: testData.hasPassingCriteria === false ? 0 : (testData.passingCriteriaType === "marks" ? (testData.passingMarks || 40) : Math.round(((testData.maxMarks || 100) * (testData.passPercentage || 40)) / 100)),
       allowReviewBeforeSubmit: true,
+      showResultsAfterSubmit: testData.showResultsAfterSubmit !== false,
       proctoring: {
         fullscreenLock: Boolean(testData.proctoring?.fullscreenLock),
         copyPasteRestricted: Boolean(testData.proctoring?.copyPasteRestricted),
@@ -856,6 +857,9 @@ export default function StudentTestRunnerPage() {
       });
 
       const resData = await response.json();
+      if (!response.ok) {
+        throw new Error(resData.error || "Failed to submit assessment. Please retry.");
+      }
       const finalSubmission = {
         score: resData.score ?? 0,
         totalMarks: resData.totalMarks ?? moduleMeta?.totalMarks ?? 100,
@@ -883,16 +887,20 @@ export default function StudentTestRunnerPage() {
       }
 
       toast({
-        title: "Exam Submitted Successfully",
-        description: `Your assessment has been evaluated. Score: ${resData.score ?? 0} / ${resData.totalMarks ?? 100}`,
+        title: "Assessment Submitted Successfully",
+        description:
+          resData.showResultsAfterSubmit === false
+            ? "Your assessment has been submitted successfully. Your submission status has been recorded."
+            : `Your assessment has been evaluated. Score: ${resData.score ?? 0} / ${resData.totalMarks ?? 100}`,
       });
     } catch (err: any) {
       console.error("Submit error:", err);
       toast({
         title: "Submission Error",
-        description: err.message || "Failed to submit assessment.",
+        description: err.message || "Failed to submit assessment. Your answers are preserved—please retry.",
         variant: "destructive",
       });
+      throw err;
     }
   };
 
@@ -921,43 +929,98 @@ export default function StudentTestRunnerPage() {
   }
 
   if (isExamSubmitted && submissionData) {
+    const showMarks =
+      moduleMeta?.showResultsAfterSubmit !== false &&
+      submissionData.score !== undefined;
+
     return (
-      <div className="max-w-2xl mx-auto my-12 p-6 sm:p-8 bg-white dark:bg-[#18181B] border border-[#E5E7EB] dark:border-[#27272A] rounded-3xl shadow-xl text-center space-y-6 animate-in zoom-in-95 duration-300">
-        <div className={`w-16 h-16 rounded-2xl mx-auto flex items-center justify-center ${submissionData.passed ? "bg-emerald-500/10 text-emerald-600" : "bg-red-500/10 text-red-600"}`}>
-          {submissionData.passed ? <Award className="h-8 w-8" /> : <AlertTriangle className="h-8 w-8" />}
-        </div>
-
-        <div className="space-y-2">
-          <Badge className={`text-xs font-bold uppercase px-3 py-1 ${submissionData.passed ? "bg-emerald-500 text-white" : "bg-red-500 text-white"}`}>
-            {submissionData.passed ? "Passed Examination" : "Assessment Completed"}
-          </Badge>
-          <h2 className="text-xl sm:text-2xl font-bold text-[#111827] dark:text-[#FAFAFA]">{moduleMeta.title}</h2>
-          <p className="text-xs text-[#6B7280]">Your examination submission has been evaluated.</p>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2 sm:gap-4 p-4 sm:p-5 bg-[#F9FAFB] dark:bg-[#09090B] rounded-2xl border border-[#E5E7EB] dark:border-[#27272A]">
-          <div className="space-y-1">
-            <p className="text-[10px] sm:text-[11px] font-bold text-[#6B7280] uppercase">Score</p>
-            <p className="text-base sm:text-xl font-extrabold text-[#111827] dark:text-[#FAFAFA]">
-              {submissionData.score} / {submissionData.totalMarks}
-            </p>
+      <div className="w-full max-w-2xl mx-auto my-6 sm:my-12 px-4 sm:px-0">
+        <div className="p-5 sm:p-8 bg-white dark:bg-[#18181B] border border-[#E5E7EB] dark:border-[#27272A] rounded-2xl shadow-sm space-y-6">
+          {/* A. Submission Status */}
+          <div className="flex flex-col items-center text-center space-y-3">
+            <div className="space-y-1.5">
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-[#111827] dark:text-[#FAFAFA]">
+                {submissionData.autoSubmitted
+                  ? "Assessment Auto-Submitted (Proctoring Violation)"
+                  : "Assessment Submitted Successfully"}
+              </h2>
+              <p className="text-xs sm:text-sm text-[#6B7280] max-w-md mx-auto">
+                {submissionData.autoSubmitted
+                  ? "Your assessment was automatically submitted due to exceeding the proctoring violation limit. Your submission has been flagged for review."
+                  : "Your assessment has been submitted successfully. Your submission status has been recorded."}
+              </p>
+            </div>
           </div>
-          <div className="space-y-1">
-            <p className="text-[10px] sm:text-[11px] font-bold text-[#6B7280] uppercase">Percentage</p>
-            <p className="text-base sm:text-xl font-extrabold text-[#2563EB]">{submissionData.percentage}%</p>
-          </div>
-          <div className="space-y-1">
-            <p className="text-[10px] sm:text-[11px] font-bold text-[#6B7280] uppercase">Time Spent</p>
-            <p className="text-base sm:text-xl font-extrabold text-[#111827] dark:text-[#FAFAFA]">
-              {Math.floor((submissionData.timeSpentSeconds || 0) / 60)}m {(submissionData.timeSpentSeconds || 0) % 60}s
-            </p>
-          </div>
-        </div>
 
-        <div className="pt-2 flex justify-center gap-3">
-          <Button onClick={() => router.push("/student/assessments")} className="h-10 px-6 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs rounded-xl shadow-md cursor-pointer">
-            Return to Assessments Hub
-          </Button>
+          {/* B. Assessment Information */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 bg-[#F9FAFB] dark:bg-[#09090B] rounded-xl border border-[#E5E7EB] dark:border-[#27272A] text-left">
+            <div>
+              <p className="text-[11px] font-semibold text-[#6B7280] uppercase">Assessment Title</p>
+              <p className="text-sm font-bold text-[#111827] dark:text-[#FAFAFA] truncate">{moduleMeta.title}</p>
+            </div>
+            <div>
+              <p className="text-[11px] font-semibold text-[#6B7280] uppercase">Submission Status</p>
+              <p className="text-sm font-semibold text-emerald-600">Submitted</p>
+            </div>
+            <div>
+              <p className="text-[11px] font-semibold text-[#6B7280] uppercase">Time Spent</p>
+              <p className="text-sm font-semibold text-[#111827] dark:text-[#FAFAFA]">
+                {Math.floor((submissionData.timeSpentSeconds || 0) / 60)}m {(submissionData.timeSpentSeconds || 0) % 60}s
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] font-semibold text-[#6B7280] uppercase">Evaluation Status</p>
+              <p className="text-sm font-semibold text-[#111827] dark:text-[#FAFAFA]">
+                {showMarks ? "Evaluated" : "Pending Review"}
+              </p>
+            </div>
+          </div>
+
+          {/* C. Performance Summary (Only when marks visibility is enabled) */}
+          {showMarks ? (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3.5 bg-white dark:bg-[#18181B] rounded-xl border border-[#E5E7EB] dark:border-[#27272A] text-center">
+                <p className="text-[10px] font-bold text-[#6B7280] uppercase">Obtained Marks</p>
+                <p className="text-lg sm:text-xl font-extrabold text-[#111827] dark:text-[#FAFAFA] mt-1">
+                  {submissionData.score}
+                </p>
+              </div>
+              <div className="p-3.5 bg-white dark:bg-[#18181B] rounded-xl border border-[#E5E7EB] dark:border-[#27272A] text-center">
+                <p className="text-[10px] font-bold text-[#6B7280] uppercase">Maximum Marks</p>
+                <p className="text-lg sm:text-xl font-extrabold text-[#111827] dark:text-[#FAFAFA] mt-1">
+                  {submissionData.totalMarks}
+                </p>
+              </div>
+              <div className="p-3.5 bg-white dark:bg-[#18181B] rounded-xl border border-[#E5E7EB] dark:border-[#27272A] text-center">
+                <p className="text-[10px] font-bold text-[#6B7280] uppercase">Percentage</p>
+                <p className="text-lg sm:text-xl font-extrabold text-[#2563EB] mt-1">
+                  {submissionData.percentage}%
+                </p>
+              </div>
+              <div className="p-3.5 bg-white dark:bg-[#18181B] rounded-xl border border-[#E5E7EB] dark:border-[#27272A] text-center">
+                <p className="text-[10px] font-bold text-[#6B7280] uppercase">Result Status</p>
+                <p className={`text-sm sm:text-base font-extrabold mt-1.5 ${submissionData.passed ? "text-emerald-600" : "text-slate-700 dark:text-zinc-300"}`}>
+                  {submissionData.passed ? "Passed" : "Completed"}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="p-4 bg-blue-50/60 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/50 rounded-xl text-center">
+              <p className="text-xs sm:text-sm text-[#1E3A8A] dark:text-blue-200 font-medium">
+                Your assessment submission has been received. Results will be available once the evaluation is completed.
+              </p>
+            </div>
+          )}
+
+          {/* E. Navigation */}
+          <div className="pt-2 flex justify-center">
+            <Button
+              onClick={() => router.push("/student/assessments")}
+              className="h-10 px-6 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs sm:text-sm rounded-xl shadow-xs cursor-pointer"
+            >
+              Return to Assessments
+            </Button>
+          </div>
         </div>
       </div>
     );

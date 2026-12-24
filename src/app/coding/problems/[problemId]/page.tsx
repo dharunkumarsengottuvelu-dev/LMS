@@ -479,24 +479,88 @@ export default function ProblemSolvingWorkspace() {
     }
   };
 
-  // Restrict Copy & Paste Handler
+  // Restrict Copy & Paste Handler (Strict Mode)
   useEffect(() => {
     if (!isRestrictCopyPaste) return;
+
+    const notifyRestricted = () => {
+      toast.error("Copy and paste operations are strictly restricted for this assessment.");
+    };
 
     const handleCopyCutPaste = (e: ClipboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      toast.error("Copy and paste operations are restricted for this assessment.");
+      if (e.clipboardData) {
+        e.clipboardData.clearData();
+      }
+      notifyRestricted();
     };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      const isCtrlOrMeta = e.ctrlKey || e.metaKey;
+      if (
+        (isCtrlOrMeta && ["c", "v", "x"].includes(key)) ||
+        (e.ctrlKey && e.key === "Insert") ||
+        (e.shiftKey && e.key === "Insert")
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        notifyRestricted();
+      }
+    };
+
+    const handleContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      notifyRestricted();
+    };
+
+    const handleBeforeInput = (e: Event) => {
+      const inputEvent = e as InputEvent;
+      if (
+        inputEvent.inputType === "insertFromPaste" ||
+        inputEvent.inputType === "insertFromDrop" ||
+        inputEvent.inputType === "insertFromYank"
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        notifyRestricted();
+      }
+    };
+
+    const handleDragDrop = (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    document.body.style.userSelect = "none";
 
     window.addEventListener("copy", handleCopyCutPaste, true);
     window.addEventListener("cut", handleCopyCutPaste, true);
     window.addEventListener("paste", handleCopyCutPaste, true);
+    document.addEventListener("copy", handleCopyCutPaste, true);
+    document.addEventListener("cut", handleCopyCutPaste, true);
+    document.addEventListener("paste", handleCopyCutPaste, true);
+    window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("contextmenu", handleContextMenu, true);
+    document.addEventListener("beforeinput", handleBeforeInput, true);
+    window.addEventListener("dragstart", handleDragDrop, true);
+    window.addEventListener("drop", handleDragDrop, true);
 
     return () => {
+      document.body.style.userSelect = "";
       window.removeEventListener("copy", handleCopyCutPaste, true);
       window.removeEventListener("cut", handleCopyCutPaste, true);
       window.removeEventListener("paste", handleCopyCutPaste, true);
+      document.removeEventListener("copy", handleCopyCutPaste, true);
+      document.removeEventListener("cut", handleCopyCutPaste, true);
+      document.removeEventListener("paste", handleCopyCutPaste, true);
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("contextmenu", handleContextMenu, true);
+      document.removeEventListener("beforeinput", handleBeforeInput, true);
+      window.removeEventListener("dragstart", handleDragDrop, true);
+      window.removeEventListener("drop", handleDragDrop, true);
     };
   }, [isRestrictCopyPaste]);
 
